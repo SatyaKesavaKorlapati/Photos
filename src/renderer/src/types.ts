@@ -124,6 +124,7 @@ export interface Settings {
     quotaDay: string
     pollMinutes: number
     catalogSeen: Record<string, number>
+    catalogFp: Record<string, string>
   }
 }
 

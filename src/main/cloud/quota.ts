@@ -78,20 +78,29 @@ export class QuotaGovernor {
     return { usedToday: this.used, ceiling, conserveMode: this.used >= ceiling * 0.8, blocked: this.used >= ceiling }
   }
 
+  private async take(cost: number): Promise<void> {
+    for (;;) {
+      this.refillTokens()
+      if (this.tokens >= cost) {
+        this.tokens -= cost
+        return
+      }
+      await this.sleep(Math.ceil(((cost - this.tokens) / this.refill) * 1000))
+    }
+  }
+
+  /** Burst limit only: for pre-signed links (thumbnails), which Google does not count against the daily API quota. */
+  pace(): Promise<void> {
+    return this.take(1)
+  }
+
   /** Waits for `cost` tokens. Background work is refused once the daily ceiling is reached. */
   async acquire(cost = 1, foreground = false): Promise<void> {
     this.rollDay()
     if (!foreground && this.used + cost > this.ceiling) {
       throw new CloudError('E_QUOTA_EXCEEDED', 'Daily Drive request budget reached; only actions you start will run until midnight.')
     }
-    for (;;) {
-      this.refillTokens()
-      if (this.tokens >= cost) {
-        this.tokens -= cost
-        break
-      }
-      await this.sleep(Math.ceil(((cost - this.tokens) / this.refill) * 1000))
-    }
+    await this.take(cost)
     this.used += cost
     this.scheduleFlush()
     const s = this.state()

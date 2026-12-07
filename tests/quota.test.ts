@@ -51,4 +51,15 @@ describe('QuotaGovernor', () => {
     await h.g.acquire()
     expect(h.g.state().blocked).toBe(false)
   })
+
+  it('paces thumbnail links by the burst limit without spending the daily budget', async () => {
+    const h = harness(5)
+    const t0 = h.now()
+    for (let i = 0; i < 101; i++) await h.g.pace()
+    expect(h.now() - t0).toBe(100)
+    expect(h.g.state().usedToday).toBe(0)
+    for (let i = 0; i < 5; i++) await h.g.acquire()
+    expect(h.g.state().blocked).toBe(true)
+    await h.g.pace()
+  })
 })

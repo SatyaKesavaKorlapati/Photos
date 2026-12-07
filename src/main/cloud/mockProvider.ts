@@ -205,6 +205,7 @@ export class MockCloudProvider implements CloudProvider {
   }
 
   async fetchThumbnail(file: Pick<RemoteFile, 'fileId' | 'thumbnailLink'>): Promise<Buffer> {
+    await this.governor?.pace()
     this.calls.push('thumb')
     if (this.faults.expireThumbs && this.faults.expireThumbs-- > 0) throw new CloudError('E_FORBIDDEN', 'thumbnail link expired', 403)
     this.node(file.fileId)

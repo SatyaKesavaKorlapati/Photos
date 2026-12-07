@@ -260,6 +260,7 @@ export class GoogleDriveProvider implements CloudProvider {
   async fetchThumbnail(file: Pick<RemoteFile, 'fileId' | 'thumbnailLink'>, size = 512, signal?: AbortSignal): Promise<Buffer> {
     if (!file.thumbnailLink) throw new CloudError('E_FORBIDDEN', 'No thumbnail link', 403)
     let res: Response
+    await this.governor.pace()
     try {
       res = await this.http(sizedThumbLink(file.thumbnailLink, size), { signal })
     } catch (e) {
