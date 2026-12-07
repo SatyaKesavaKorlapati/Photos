@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -39,6 +40,21 @@ export interface Settings {
   lastSource: string
   /** Double-click a thumbnail: open the viewer, or jump straight into Edit. */
   doubleClick: 'view' | 'edit'
+  cloud: CloudSettings
+}
+
+export interface CloudSettings {
+  /** The project's real Drive "Queries per day"; the app caps itself well below it regardless. */
+  quotaDailyCeiling: number
+  cacheCapBytes: number
+  /** Stable id for this computer, written into the portable catalog manifest. */
+  machineId: string
+  quotaUsed: number
+  /** Local date (YYYY-MM-DD) the quota counter belongs to. */
+  quotaDay: string
+  pollMinutes: number
+  /** Per connection: the remote manifest writtenAt this machine last saw. */
+  catalogSeen: Record<string, number>
 }
 
 export const DEFAULTS: Settings = {
@@ -71,20 +87,52 @@ export const DEFAULTS: Settings = {
   reduceMotion: false,
   backgroundThumbs: true,
   lastSource: 'library',
-  doubleClick: 'view'
+  doubleClick: 'view',
+  cloud: {
+    quotaDailyCeiling: 3000,
+    cacheCapBytes: 8 * 2 ** 30,
+    machineId: '',
+    quotaUsed: 0,
+    quotaDay: '',
+    pollMinutes: 15,
+    catalogSeen: {}
+  }
 }
 
 let file = ''
-let current: Settings = { ...DEFAULTS }
+let current: Settings = { ...DEFAULTS, cloud: { ...DEFAULTS.cloud } }
+
+const withCloud = (s: Partial<Settings>, base: Settings): Settings => ({
+  ...base,
+  ...s,
+  cloud: { ...DEFAULTS.cloud, ...base.cloud, ...(s.cloud ?? {}) }
+})
 
 export function loadSettings(dir: string): Settings {
   file = join(dir, 'settings.json')
   try {
-    current = { ...DEFAULTS, ...JSON.parse(readFileSync(file, 'utf8')) }
+    current = withCloud(JSON.parse(readFileSync(file, 'utf8')), { ...DEFAULTS })
   } catch {
-    current = { ...DEFAULTS }
+    current = { ...DEFAULTS, cloud: { ...DEFAULTS.cloud } }
+  }
+  if (!current.cloud.machineId) {
+    current.cloud.machineId = randomUUID()
+    persist()
   }
   return current
+}
+
+function persist(): void {
+  if (!file) return
+  try {
+    writeFileSync(file, JSON.stringify(current, null, 2))
+  } catch { /* read-only location */ }
+}
+
+export function setCloudSettings(patch: Partial<CloudSettings>): CloudSettings {
+  current = { ...current, cloud: { ...current.cloud, ...patch } }
+  persist()
+  return current.cloud
 }
 
 export function getSettings(): Settings {
@@ -92,15 +140,13 @@ export function getSettings(): Settings {
 }
 
 export function setSettings(patch: Partial<Settings>): Settings {
-  current = { ...current, ...patch }
-  try {
-    writeFileSync(file, JSON.stringify(current, null, 2))
-  } catch { /* read-only location */ }
+  current = withCloud(patch, current)
+  persist()
   return current
 }
 
 export function resetSettings(): Settings {
-  const keep = { lastSource: current.lastSource, shareConnections: current.shareConnections }
+  const keep = { lastSource: current.lastSource, shareConnections: current.shareConnections, cloud: current.cloud }
   current = { ...DEFAULTS, ...keep }
   try {
     writeFileSync(file, JSON.stringify(current, null, 2))

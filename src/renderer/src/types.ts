@@ -115,6 +115,15 @@ export interface Settings {
   backgroundThumbs: boolean
   lastSource: string
   doubleClick: 'view' | 'edit'
+  cloud: {
+    quotaDailyCeiling: number
+    cacheCapBytes: number
+    machineId: string
+    quotaUsed: number
+    quotaDay: string
+    pollMinutes: number
+    catalogSeen: Record<string, number>
+  }
 }
 
 export type ConnectionKind = 'system' | 'blip' | 'whatsapp' | 'clipboard' | 'app' | 'folder'

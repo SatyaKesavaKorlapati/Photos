@@ -2,6 +2,12 @@ node_modules/
 out/
 release/
 release-gh/
+installer-builds/
 logs/
 vendor/
 *.log
+cloud-tokens/
+*.bin
+.photosapp/
+client_secret*.json
+google-oauth-client.json
