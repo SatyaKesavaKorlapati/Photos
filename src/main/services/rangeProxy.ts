@@ -64,6 +64,7 @@ const STALE_MS = 250
 export interface ProxyOptions {
   provider(connectionId: number): CloudProvider
   now?: () => number
+  onFallback?(from: SourceRow, code: string): void
 }
 
 /**
@@ -96,6 +97,7 @@ export async function serveCloudRange(req: Request, assetId: number, sources: So
     } catch (e) {
       last = toCloudError(e)
       if (last.code !== 'E_NOT_FOUND' && last.code !== 'E_QUOTA_EXCEEDED') break
+      opts.onFallback?.(s, last.code)
       continue
     }
     const size = up.totalSize || s.remoteSize

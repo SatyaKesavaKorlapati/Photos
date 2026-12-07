@@ -5,6 +5,7 @@ import { setState } from '../store'
 import type { AssetDetail } from '../types'
 import { exposureLabel, formatBytes, formatDayLong, formatDuration, formatTime } from '../util'
 import { LiveIcon, PortraitIcon } from './Icons'
+import { StorageCard } from '../cloud/StorageCard'
 
 const detailCache = new Map<number, AssetDetail>()
 
@@ -213,6 +214,8 @@ export function InfoPanel({ id, onClose }: { id: number; onClose?: () => void })
           {formatBytes(d.size_total)} total · originals are never modified
         </div>
       </div>
+
+      <StorageCard id={d.id} />
 
       {d.albums.length > 0 && (
         <div className="info-card">

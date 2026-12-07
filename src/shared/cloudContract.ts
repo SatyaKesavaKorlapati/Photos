@@ -103,8 +103,9 @@ export interface AssetCloudStatus {
   keepOffline: boolean
   downloading: boolean
   verifiedAt: number | null
-  sources: { connectionId: number; accountEmail: string; remotePath: string; remoteSize: number; role: string; hasChecksum: boolean }[]
+  sources: { connectionId: number; accountEmail: string; remotePath: string; remoteSize: number; role: string; hasChecksum: boolean; modifiedAt: number | null; priority: number }[]
   localSize: number
+  localModifiedAt: number | null
   offloadedBytes: number | null
 }
 

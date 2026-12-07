@@ -25,6 +25,8 @@ export interface DownloaderDeps {
   onHit?(assetId: number, variant: CacheVariant): void
   /** Room is needed before a download of this size starts. */
   reserve?(bytes: number): Promise<void>
+  /** A source failed and the next account's copy is being tried. */
+  onFallback?(from: SourceRow, code: string): void
 }
 
 let deps: DownloaderDeps | null = null
@@ -121,6 +123,7 @@ export function materialize(path: string, assetId: number, opts: MaterializeOpti
         last = toCloudError(e)
         d.emit({ type: 'transfer-progress', operationId: opId, assetId, received: 0, total: s.remoteSize, status: last.code === 'E_INTERRUPTED' ? 'cancelled' : 'failed' })
         if (last.code !== 'E_NOT_FOUND' && last.code !== 'E_QUOTA_EXCEEDED') break
+        d.onFallback?.(s, last.code)
       }
     }
     throw last ?? new CloudError('E_UNKNOWN', 'Download failed')

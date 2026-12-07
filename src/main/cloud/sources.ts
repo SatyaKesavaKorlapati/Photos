@@ -8,6 +8,7 @@ export interface SourceRow {
   remoteSize: number
   remoteMd5: string | null
   remotePath: string
+  modifiedAt: number | null
   verifiedAt: number | null
   accountEmail: string
   priority: number
@@ -20,7 +21,7 @@ export interface SourceRow {
  */
 export function sourcesFor(assetId: number, roles?: SourceRole[]): SourceRow[] {
   const rows = getDb().prepare(`SELECT s.cloud_connection_id connectionId, s.cloud_file_id fileId, s.role, s.remote_size remoteSize, s.remote_md5 remoteMd5,
-      s.remote_path remotePath, s.verified_at verifiedAt, c.account_email accountEmail, c.priority, c.status
+      s.remote_path remotePath, s.remote_modified_at modifiedAt, s.verified_at verifiedAt, c.account_email accountEmail, c.priority, c.status
     FROM cloud_asset_sources s JOIN cloud_connections c ON c.id = s.cloud_connection_id
     WHERE s.asset_id = ? ORDER BY CASE c.status WHEN 'active' THEN 0 ELSE 1 END, c.priority, s.id`).all(assetId) as unknown as SourceRow[]
   return roles ? rows.filter((r) => roles.includes(r.role)) : rows

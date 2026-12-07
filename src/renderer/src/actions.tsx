@@ -6,6 +6,7 @@ import { api, fileManager, isMac, mod } from './api'
 import { confirmSheet, getState, patchAssets, refreshAll, setState, toast, type MenuItem } from './store'
 import { plural } from './util'
 import { openShare } from './components/Share'
+import { cloudMenu } from './cloud/menu'
 
 const word = (ids: number[]): string => {
   const list = getState().assets.filter((a) => ids.includes(a.id))
@@ -220,6 +221,7 @@ export function assetMenu(ids: number[], opts: { onInfo?: () => void; viewer?: b
     { label: `Show in ${fileManager}`, icon: <FolderOpen size={14} />, onClick: () => showInFolder(ids[0]), disabled: !one },
     { label: 'Open With Default App', icon: <ExternalLink size={14} />, onClick: () => openWithDefault(ids[0]), disabled: !one },
     { label: 'Set as Desktop Background', icon: <Monitor size={14} />, disabled: !one || list[0]?.video, onClick: () => api.setWallpaper(ids[0]).then((ok) => toast(ok ? 'Desktop background updated' : 'Couldn’t set the desktop background')) },
+    ...cloudMenu(ids),
     { separator: true },
     { label: 'Play Slideshow', icon: <Play size={14} />, onClick: runSlideshow },
     inHidden

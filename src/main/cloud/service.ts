@@ -12,7 +12,7 @@ import { getSettings, setCloudSettings } from '../settings'
 import type { AccountInfo, CloudProvider } from './provider'
 import { Indexer } from '../services/indexer'
 import { hydrateThumb, initThumbnails, rememberLinks, warmThumbs } from '../services/thumbnails'
-import { cachePath, getCacheRoot, getRenderRow, setCloudRenderHooks } from '../render'
+import { cachePath, getCacheRoot, getRenderRow, invalidateCache, setCloudRenderHooks } from '../render'
 import { cacheFileFor, cachedCopy, initDownloader, materialize } from '../services/downloader'
 import { CacheManager } from '../services/cacheManager'
 import { OperationQueue, type OperationHandler } from '../services/operationQueue'
@@ -21,7 +21,7 @@ import { assetHandlers, keepOffline, type AssetActionDeps } from './assetActions
 import { catalogFingerprint, syncCatalog, type CatalogDeps, type SyncResult } from '../services/catalogSync'
 import { getDb } from '../db'
 import { serveCloudRange } from '../services/rangeProxy'
-import { sourcesForFile } from './sources'
+import { sourcesFor, sourcesForFile, type SourceRow } from './sources'
 import { isCloudPath, parseCloudPath } from './paths'
 import type { CacheStats, CloudConnection, CloudEvent, DriveFolder, IndexProgress, OperationKind, PendingConnection } from '../../shared/cloudContract'
 
@@ -44,7 +44,8 @@ export function initCloud(emit: (ev: CloudEvent) => void): void {
     emit: emitCloud,
     onCached: (f) => cache.record(f),
     onHit: (id, variant) => cache.touch(id, variant),
-    reserve: (bytes) => cache.reserve(bytes)
+    reserve: (bytes) => cache.reserve(bytes),
+    onFallback: recordFallback
   })
   setCloudRenderHooks({ thumb: hydrateThumb, materialize: (path, id) => materialize(path, id) })
   initOffload({ provider: providerFor, thumbPath: (id) => cachePath('thumbs', id), emit: emitCloud })
@@ -78,6 +79,15 @@ export function getQueue(): OperationQueue {
 }
 
 export const actionDeps: AssetActionDeps = { queue: () => getQueue(), cache: () => getCache(), materialize, emit: (ev) => emitCloud(ev) }
+
+export const conflictDeps = { ...actionDeps, thumbPath: (id: number) => cachePath('thumbs', id), invalidate: invalidateCache }
+
+/** Opens the asset's file in the Drive web UI, from the highest-priority account that has it. */
+export async function showInDrive(assetId: number): Promise<void> {
+  const s = sourcesFor(assetId, ['primary']).find((x) => x.status === 'active') ?? sourcesFor(assetId, ['primary'])[0]
+  if (!s) throw new CloudError('E_NOT_FOUND', 'This item is not in a connected Drive')
+  await shell.openExternal(providerFor(s.connectionId).webLink(s.fileId))
+}
 
 export function isDownloading(assetId: number): boolean {
   return !!getDb().prepare("SELECT 1 FROM cloud_operations WHERE asset_id = ? AND status = 'in_flight' AND operation IN ('DOWNLOAD_FULL', 'KEEP_OFFLINE')").get(assetId)
@@ -191,9 +201,15 @@ export async function cloudVideoResponse(req: Request, assetId: number, path: st
   if (local) return local
   const ref = parseCloudPath(path)
   if (!ref) throw new CloudError('E_NOT_FOUND', 'Not a cloud file')
-  return serveCloudRange(req, assetId, sourcesForFile(ref.connectionId, ref.fileId), { provider: providerFor })
+  return serveCloudRange(req, assetId, sourcesForFile(ref.connectionId, ref.fileId), { provider: providerFor, onFallback: recordFallback })
 }
 
+const fallbacks = new Map<number, number>()
+/** A copy in one account was gone or over quota and another account served it. Counted per failing account. */
+function recordFallback(from: SourceRow, code: string): void {
+  fallbacks.set(from.connectionId, (fallbacks.get(from.connectionId) ?? 0) + 1)
+  console.warn(`[cloud] ${from.accountEmail} could not serve ${from.remotePath} (${code}); trying the next account`)
+}
 export async function openCloudFile(path: string): Promise<void> {
   const ref = parseCloudPath(path)
   if (!ref) return

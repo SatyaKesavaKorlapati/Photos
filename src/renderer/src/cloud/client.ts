@@ -105,4 +105,7 @@ export function useCloud<T>(pick: (s: CloudState) => T): T {
   return useSyncExternalStore((cb) => { subs.add(cb); return () => subs.delete(cb) }, () => pick(state))
 }
 
-export const hasCloud = (): boolean => state.connections.length > 0
+export const hasCloud = (): boolean => {
+  wire()
+  return state.connections.length > 0
+}

@@ -46,7 +46,7 @@ describe('v2 cloud migration', () => {
       const row = d.prepare('SELECT local_present, keep_offline, cloud_state, thumb_cached FROM assets').get() as Record<string, unknown>
       expect({ ...row }).toEqual({ local_present: 1, keep_offline: 0, cloud_state: 'local_only', thumb_cached: 0 })
       const versions = d.prepare('SELECT COUNT(*) n FROM schema_version').get() as { n: number }
-      expect(versions.n).toBe(2)
+      expect(versions.n).toBe(SCHEMA_VERSION)
     } finally {
       d.close()
     }

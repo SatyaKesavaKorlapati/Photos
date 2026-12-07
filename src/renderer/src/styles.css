@@ -1395,3 +1395,17 @@ html[data-motion='reduced'] .lens, html[data-motion='reduced'] .switch .knob::af
 .catalog-restore b { display: block; font-size: 13px; }
 .catalog-restore small { display: block; margin-top: 3px; color: var(--text-2); line-height: 1.45; }
 .catalog-restore .ok { color: var(--green); }
+
+/* Info panel: Storage card */
+.storage-state { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; color: var(--text-2); }
+.storage-state.s-synced { color: var(--green); }
+.storage-state.s-conflict, .storage-state.s-missing { color: var(--orange, #ff9f0a); }
+.storage-src { margin-bottom: 6px; }
+.storage-path { font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.storage-grid { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 6px 0; font-size: 11.5px; }
+.storage-grid > span:nth-child(odd) { color: var(--text-3); }
+.storage-grid svg { vertical-align: -1px; color: var(--green); }
+.storage-conflict { margin: 8px 0; padding: 8px; border-radius: 8px; background: rgba(255, 159, 10, 0.12); font-size: 11.5px; }
+.storage-toggle { display: flex; align-items: center; gap: 6px; margin: 8px 0 4px; font-size: 12px; }
+.storage-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.storage-actions .btn { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; padding: 4px 9px; }

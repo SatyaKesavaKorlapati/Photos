@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs'
-import { stat } from 'node:fs/promises'
+import { rm, stat } from 'node:fs/promises'
 import { getDb } from '../db'
 import { md5File } from '../util/checksum'
-import { isCloudPath } from './paths'
+import { cloudPath, isCloudPath } from './paths'
 import { sourcesFor } from './sources'
 import type { CacheManager } from '../services/cacheManager'
 import type { OperationHandler, OperationQueue } from '../services/operationQueue'
@@ -47,12 +47,15 @@ export function assetHandlers(deps: AssetActionDeps): Partial<Record<OperationKi
     VERIFY: async (op, ctx) => {
       if (!op.asset_id) return
       const d = getDb()
-      const a = d.prepare('SELECT original_path, local_present, cloud_state FROM assets WHERE id = ?').get(op.asset_id) as
-        { original_path: string; local_present: number; cloud_state: CloudState } | undefined
+      const a = d.prepare('SELECT original_path, local_present, cloud_state, cloud_rejected_md5 FROM assets WHERE id = ?').get(op.asset_id) as
+        { original_path: string; local_present: number; cloud_state: CloudState; cloud_rejected_md5: string | null } | undefined
       if (!a || !a.local_present || isCloudPath(a.original_path) || !existsSync(a.original_path)) return
       const md5 = await md5File(a.original_path, ctx.signal)
       const remote = sourcesFor(op.asset_id, ['primary']).map((s) => s.remoteMd5).filter((m): m is string => !!m)
-      const state: CloudState = !remote.length ? a.cloud_state : remote.includes(md5) ? 'synced' : 'conflict'
+      const state: CloudState = !remote.length ? a.cloud_state
+        : remote.includes(md5) ? 'synced'
+        : remote.every((m) => m === a.cloud_rejected_md5) ? 'local_only'
+        : 'conflict'
       d.prepare('UPDATE assets SET local_md5 = ?, cloud_state = ?, cloud_verified_at = CASE WHEN ? THEN ? ELSE cloud_verified_at END WHERE id = ?')
         .run(md5, state, state === 'synced' ? 1 : 0, Date.now(), op.asset_id)
       deps.emit({ type: 'asset-state-changed', assetIds: [op.asset_id] })
@@ -96,6 +99,39 @@ export async function removeDownloads(deps: AssetActionDeps, assetIds: number[])
   return freed
 }
 
+/**
+ * Settles a conflict (same file, different bytes). Keep Local stops warning about this Drive version. Keep Cloud shows
+ * the Drive version instead; the local file is left on disk untouched, because originals are only removed by Free Up Space.
+ */
+export async function resolveConflict(deps: AssetActionDeps & ConflictDeps, assetId: number, keep: 'local' | 'cloud'): Promise<void> {
+  const d = getDb()
+  const a = d.prepare('SELECT cloud_state FROM assets WHERE id = ?').get(assetId) as { cloud_state: CloudState } | undefined
+  if (!a || a.cloud_state !== 'conflict') return
+  const sources = sourcesFor(assetId).filter((s) => s.status === 'active')
+  const primary = sources.find((s) => s.role === 'primary')
+  if (!primary) return
+  if (keep === 'local') {
+    d.prepare("UPDATE assets SET cloud_state = 'local_only', cloud_rejected_md5 = ? WHERE id = ?").run(primary.remoteMd5, assetId)
+  } else {
+    const inConn = (role: string) => sources.find((s) => s.role === role && s.connectionId === primary.connectionId)
+    const path = (role: string) => {
+      const s = inConn(role)
+      return s ? cloudPath(s.connectionId, s.fileId) : null
+    }
+    d.prepare(`UPDATE assets SET original_path = ?, edited_path = ?, live_path = ?, live_edited_path = ?, aae_path = ?, local_present = 0,
+        cloud_state = 'cloud_only', local_md5 = NULL, cloud_rejected_md5 = NULL, thumb_cached = 0, thumb_done = 0 WHERE id = ?`)
+      .run(cloudPath(primary.connectionId, primary.fileId), path('edited'), path('live_video'), path('live_edited'), path('sidecar_aae'), assetId)
+    await rm(deps.thumbPath(assetId), { force: true }).catch(() => undefined)
+    await deps.invalidate(assetId)
+  }
+  deps.emit({ type: 'asset-state-changed', assetIds: [assetId] })
+}
+
+export interface ConflictDeps {
+  thumbPath(assetId: number): string
+  invalidate(assetId: number): Promise<void>
+}
+
 export function verifyAssets(deps: AssetActionDeps, assetIds: number[]): { queued: number } {
   const ids = (getDb().prepare(`SELECT a.id FROM assets a WHERE a.id IN (${inList(assetIds)}) AND a.local_present = 1
     AND EXISTS (SELECT 1 FROM cloud_asset_sources s WHERE s.asset_id = a.id)`).all(...assetIds) as { id: number }[]).map((r) => r.id)
@@ -112,7 +148,7 @@ export async function assetStatus(assetIds: number[], downloading: (id: number) 
       size_total: number | null; size_original: number | null; offloaded_bytes: number | null
     }[]
   for (const r of rows) {
-    const localSize = r.local_present && !isCloudPath(r.original_path) ? (await stat(r.original_path).catch(() => null))?.size ?? 0 : 0
+    const st = r.local_present && !isCloudPath(r.original_path) ? await stat(r.original_path).catch(() => null) : null
     out[r.id] = {
       id: r.id,
       state: r.cloud_state,
@@ -120,8 +156,12 @@ export async function assetStatus(assetIds: number[], downloading: (id: number) 
       keepOffline: !!r.keep_offline,
       downloading: downloading(r.id),
       verifiedAt: r.cloud_verified_at,
-      sources: sourcesFor(r.id).map((s) => ({ connectionId: s.connectionId, accountEmail: s.accountEmail, remotePath: s.remotePath, remoteSize: s.remoteSize, role: s.role, hasChecksum: !!s.remoteMd5 })),
-      localSize,
+      sources: sourcesFor(r.id).map((s) => ({
+        connectionId: s.connectionId, accountEmail: s.accountEmail, remotePath: s.remotePath, remoteSize: s.remoteSize, role: s.role,
+        hasChecksum: !!s.remoteMd5, modifiedAt: s.modifiedAt, priority: s.priority
+      })),
+      localSize: st?.size ?? 0,
+      localModifiedAt: st ? Math.round(st.mtimeMs) : null,
       offloadedBytes: r.offloaded_bytes
     }
   }

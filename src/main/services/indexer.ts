@@ -133,7 +133,8 @@ export class Indexer {
       assetId = this.insertCloudAsset(g, now)
       this.progress.added++
     } else {
-      const a = d.prepare('SELECT local_present, local_md5, cloud_state FROM assets WHERE id = ?').get(assetId) as { local_present: number; local_md5: string | null; cloud_state: string } | undefined
+      const a = d.prepare('SELECT local_present, local_md5, cloud_state, cloud_rejected_md5 FROM assets WHERE id = ?').get(assetId) as
+        { local_present: number; local_md5: string | null; cloud_state: string; cloud_rejected_md5: string | null } | undefined
       if (!a) {
         assetId = this.insertCloudAsset(g, now)
         this.progress.added++
@@ -141,8 +142,10 @@ export class Indexer {
         if (a.local_present) {
           const conflict = !!(a.local_md5 && p.md5 && a.local_md5 !== p.md5)
           const verified = !!(a.local_md5 && p.md5 && a.local_md5 === p.md5)
+          const rejected = conflict && p.md5 === a.cloud_rejected_md5
+          const state = rejected ? 'local_only' : conflict ? 'conflict' : verified ? 'synced' : a.cloud_state === 'conflict' ? 'conflict' : 'synced'
           d.prepare(`UPDATE assets SET cloud_state = ?, cloud_verified_at = CASE WHEN ? THEN ? ELSE cloud_verified_at END WHERE id = ?`)
-            .run(conflict ? 'conflict' : a.cloud_state === 'conflict' ? 'conflict' : 'synced', verified ? 1 : 0, now, assetId)
+            .run(state, verified ? 1 : 0, now, assetId)
         } else if (!joined) {
           // The group's primary can change (the original was removed, the edit remains): keep the row pointing at a live file.
           // Only within the same account: a twin copy in another account must not steal the row.

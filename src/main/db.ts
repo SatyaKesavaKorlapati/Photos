@@ -177,6 +177,13 @@ const MIGRATIONS: { version: number; up: (d: DatabaseSync) => void }[] = [
       d.exec('CREATE INDEX IF NOT EXISTS idx_assets_cloud_state ON assets(cloud_state, local_present)')
       d.exec('CREATE INDEX IF NOT EXISTS idx_assets_local_md5 ON assets(local_md5)')
     }
+  },
+  {
+    // "Keep Local" on a conflict remembers which Drive version was turned down; a newer one raises the conflict again.
+    version: 3,
+    up: (d) => {
+      if (!columnsOf(d, 'assets').has('cloud_rejected_md5')) d.exec('ALTER TABLE assets ADD COLUMN cloud_rejected_md5 TEXT')
+    }
   }
 ]
 

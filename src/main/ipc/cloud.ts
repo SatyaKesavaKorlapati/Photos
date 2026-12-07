@@ -1,7 +1,7 @@
 import { ipcMain, net } from 'electron'
 import { CLOUD, type CatalogDirection, type OffloadPreset } from '../../shared/cloudContract'
 import { freeUpLocalSpace, offloadCandidates } from '../services/offloadService'
-import { assetStatus, keepOffline, removeDownloads, verifyAssets } from '../cloud/assetActions'
+import { assetStatus, keepOffline, removeDownloads, resolveConflict, verifyAssets } from '../cloud/assetActions'
 import { toCloudError } from '../cloud/errors'
 import { cloudSummary } from '../cloud/connections'
 import * as svc from '../cloud/service'
@@ -63,6 +63,11 @@ export function registerCloudIpc(hooks: CloudIpcHooks): void {
     const r = await svc.runCatalog(Number(p.connectionId), p.direction === 'push' || p.direction === 'pull' ? p.direction : 'auto')
     return { found: r.found, pushed: r.pushed, added: r.pulled?.added ?? 0, merged: r.pulled?.merged ?? 0 }
   })
+  handle(CLOUD.resolveConflict, async (p: { assetId: number; keep: 'local' | 'cloud' }) => {
+    await resolveConflict(svc.conflictDeps, Number(p.assetId), p.keep === 'cloud' ? 'cloud' : 'local')
+    hooks.libraryChanged()
+  })
+  handle(CLOUD.showInDrive, (p: { assetId: number }) => svc.showInDrive(Number(p.assetId)))
   handle(CLOUD.listOperations, () => svc.getQueue().list())
   handle(CLOUD.retryOperation, (p: { operationId: number }) => svc.getQueue().retry(Number(p.operationId)))
   handle(CLOUD.cancelOperation, (p: { operationId: number }) => svc.getQueue().cancel(Number(p.operationId)))
