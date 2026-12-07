@@ -40,6 +40,7 @@ export const cloud = {
   getAssetStatus: (assetIds: number[]) => call<Record<number, AssetCloudStatus>>(CLOUD.getAssetStatus, { assetIds }),
   prefetchThumbs: (assetIds: number[]) => call<void>(CLOUD.prefetchThumbs, { assetIds }),
   keepOffline: (assetIds: number[], enabled: boolean) => call<{ queued: number }>(CLOUD.keepOffline, { assetIds, enabled }),
+  removeDownloads: (assetIds: number[]) => call<{ freedBytes: number }>(CLOUD.removeDownloads, { assetIds }),
   getOffloadCandidates: (preset: OffloadPreset, targetBytes?: number, assetIds?: number[]) => call<OffloadPlan>(CLOUD.getOffloadCandidates, { preset, targetBytes, assetIds }),
   freeUpLocalSpace: (assetIds: number[], confirmToken: string) => call<OffloadResult>(CLOUD.freeUpLocalSpace, { assetIds, confirmToken }),
   getCacheStats: () => call<CacheStats>(CLOUD.getCacheStats),

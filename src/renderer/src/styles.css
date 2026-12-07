@@ -1376,3 +1376,16 @@ html[data-motion='reduced'] .lens, html[data-motion='reduced'] .switch .knob::af
 .transfer-tray .tt-name small { display: block; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
 .transfer-tray .tt-more { padding: 6px 12px; color: var(--text-2); }
 @keyframes tt-slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+
+.offload-wizard .offload-preset { width: 100%; gap: 12px; text-align: left; color: var(--text); }
+.offload-wizard .offload-preset.on { background: var(--accent-soft, rgba(10, 132, 255, 0.14)); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.offload-wizard .offload-targets { display: flex; align-items: center; gap: 8px; margin: 12px 2px; font-size: 12.5px; color: var(--text-2); }
+.offload-wizard .offload-targets .chip.on { background: var(--accent); color: #fff; }
+.offload-wizard .offload-summary { margin: 4px 2px 12px; font-size: 13px; line-height: 1.5; }
+.offload-wizard .offload-note { margin: 12px 2px 0; font-size: 11.5px; line-height: 1.5; color: var(--text-2); }
+.offload-wizard .offload-list { max-height: 300px; overflow-y: auto; }
+.offload-wizard .offload-size { color: var(--text-2); font-variant-numeric: tabular-nums; font-size: 12px; }
+.offload-wizard .offload-confirm { width: 100%; height: 34px; font-size: 14px; letter-spacing: 0.04em; }
+.offload-wizard .offload-running { display: flex; gap: 12px; align-items: flex-start; padding: 14px 4px; font-size: 13px; }
+.offload-wizard .offload-running > div { flex: 1; }
+.offload-wizard .offload-running small { display: block; color: var(--text-2); margin-top: 2px; }

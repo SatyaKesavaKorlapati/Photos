@@ -105,20 +105,36 @@ export class CacheManager {
       const rows = d.prepare('SELECT id, asset_id, variant, file_path, bytes, pinned FROM cache_entries WHERE pinned = 0 ORDER BY pinned ASC, last_access_at ASC, id ASC').all() as unknown as EntryRow[]
       for (const r of rows) {
         if (total <= target) break
-        if (!this.inside(r.file_path)) continue
-        try {
-          await rm(r.file_path, { force: true })
-        } catch {
-          continue // Open in a player right now (EBUSY on Windows); try the next one.
-        }
-        await rmdir(dirname(r.file_path)).catch(() => undefined)
-        d.prepare('DELETE FROM cache_entries WHERE id = ?').run(r.id)
+        if (!(await this.remove(r))) continue
         total -= r.bytes
         freed += r.bytes
       }
       return freed
     })().finally(() => { this.evicting = null })
     return this.evicting
+  }
+
+  /** Deletes one cached file and its row. False when the file is open elsewhere (EBUSY on Windows) and was kept. */
+  private async remove(r: EntryRow): Promise<boolean> {
+    if (!this.inside(r.file_path)) return false
+    try {
+      await rm(r.file_path, { force: true })
+    } catch {
+      return false
+    }
+    await rmdir(dirname(r.file_path)).catch(() => undefined)
+    getDb().prepare('DELETE FROM cache_entries WHERE id = ?').run(r.id)
+    return true
+  }
+
+  /** Remove Download: drops these assets' cached originals now, pinned or not. Returns bytes freed. */
+  async drop(assetIds: number[]): Promise<number> {
+    if (!assetIds.length) return 0
+    const rows = getDb().prepare(`SELECT id, asset_id, variant, file_path, bytes, pinned FROM cache_entries WHERE asset_id IN (${assetIds.map(() => '?').join(',')})`)
+      .all(...assetIds) as unknown as EntryRow[]
+    let freed = 0
+    for (const r of rows) if (await this.remove(r)) freed += r.bytes
+    return freed
   }
 
   private inside(p: string): boolean {

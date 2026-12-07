@@ -16,6 +16,8 @@ import { cachePath, getCacheRoot, getRenderRow, setCloudRenderHooks } from '../r
 import { cachedCopy, initDownloader, materialize } from '../services/downloader'
 import { CacheManager } from '../services/cacheManager'
 import { OperationQueue, type OperationHandler } from '../services/operationQueue'
+import { initOffload } from '../services/offloadService'
+import { assetHandlers, type AssetActionDeps } from './assetActions'
 import { getDb } from '../db'
 import { serveCloudRange } from '../services/rangeProxy'
 import { sourcesForFile } from './sources'
@@ -44,6 +46,7 @@ export function initCloud(emit: (ev: CloudEvent) => void): void {
     reserve: (bytes) => cache.reserve(bytes)
   })
   setCloudRenderHooks({ thumb: hydrateThumb, materialize: (path, id) => materialize(path, id) })
+  initOffload({ provider: providerFor, thumbPath: (id) => cachePath('thumbs', id), emit: emitCloud })
   const q = getQueue()
   void q.recover().finally(() => {
     q.prune()
@@ -73,8 +76,15 @@ export function getQueue(): OperationQueue {
   return queue
 }
 
+export const actionDeps: AssetActionDeps = { queue: () => getQueue(), cache: () => getCache(), materialize, emit: (ev) => emitCloud(ev) }
+
+export function isDownloading(assetId: number): boolean {
+  return !!getDb().prepare("SELECT 1 FROM cloud_operations WHERE asset_id = ? AND status = 'in_flight' AND operation IN ('DOWNLOAD_FULL', 'KEEP_OFFLINE')").get(assetId)
+}
+
 function operationHandlers(): Partial<Record<OperationKind, OperationHandler>> {
   return {
+    ...assetHandlers(actionDeps),
     DOWNLOAD_FULL: async (op, ctx) => {
       if (!op.asset_id) return
       const r = getRenderRow(op.asset_id)

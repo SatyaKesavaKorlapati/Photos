@@ -1,5 +1,7 @@
 import { ipcMain, net } from 'electron'
-import { CLOUD } from '../../shared/cloudContract'
+import { CLOUD, type OffloadPreset } from '../../shared/cloudContract'
+import { freeUpLocalSpace, offloadCandidates } from '../services/offloadService'
+import { assetStatus, keepOffline, removeDownloads, verifyAssets } from '../cloud/assetActions'
 import { toCloudError } from '../cloud/errors'
 import { cloudSummary } from '../cloud/connections'
 import * as svc from '../cloud/service'
@@ -47,6 +49,16 @@ export function registerCloudIpc(hooks: CloudIpcHooks): void {
   handle(CLOUD.summary, () => cloudSummary(net.isOnline()))
   handle(CLOUD.getCacheStats, () => svc.getCache().stats())
   handle(CLOUD.setCacheCap, (p: { bytes: number }) => svc.setCacheCap(Number(p.bytes)))
+  handle(CLOUD.getOffloadCandidates, (p: { preset: OffloadPreset; targetBytes?: number; assetIds?: number[] }) => offloadCandidates(p.preset, p.targetBytes, p.assetIds))
+  handle(CLOUD.freeUpLocalSpace, async (p: { assetIds: number[]; confirmToken: string }) => {
+    const r = await freeUpLocalSpace((p.assetIds ?? []).map(Number), String(p.confirmToken ?? ''))
+    if (r.offloaded) hooks.libraryChanged()
+    return r
+  })
+  handle(CLOUD.keepOffline, (p: { assetIds: number[]; enabled: boolean }) => keepOffline(svc.actionDeps, (p.assetIds ?? []).map(Number), !!p.enabled))
+  handle(CLOUD.removeDownloads, async (p: { assetIds: number[] }) => ({ freedBytes: await removeDownloads(svc.actionDeps, (p.assetIds ?? []).map(Number)) }))
+  handle(CLOUD.verifyAssets, (p: { assetIds: number[] }) => verifyAssets(svc.actionDeps, (p.assetIds ?? []).map(Number)))
+  handle(CLOUD.getAssetStatus, (p: { assetIds: number[] }) => assetStatus((p.assetIds ?? []).map(Number), svc.isDownloading))
   handle(CLOUD.listOperations, () => svc.getQueue().list())
   handle(CLOUD.retryOperation, (p: { operationId: number }) => svc.getQueue().retry(Number(p.operationId)))
   handle(CLOUD.cancelOperation, (p: { operationId: number }) => svc.getQueue().cancel(Number(p.operationId)))

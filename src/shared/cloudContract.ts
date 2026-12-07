@@ -12,6 +12,7 @@ export const CLOUD = {
   getAssetStatus: 'cloud:getAssetStatus',
   prefetchThumbs: 'cloud:prefetchThumbs',
   keepOffline: 'cloud:keepOffline',
+  removeDownloads: 'cloud:removeDownloads',
   getOffloadCandidates: 'cloud:getOffloadCandidates',
   freeUpLocalSpace: 'cloud:freeUpLocalSpace',
   getCacheStats: 'cloud:getCacheStats',
@@ -184,3 +185,4 @@ export type CloudEvent =
   | { type: 'catalog-sync'; connectionId: number; phase: 'start' | 'pushed' | 'pulled' | 'merged' | 'error' | 'restoring'; detail?: string; bytes?: number; totalBytes?: number }
   | { type: 'online'; online: boolean }
   | { type: 'operations-changed' }
+  | { type: 'offload-progress'; done: number; total: number; freedBytes: number }

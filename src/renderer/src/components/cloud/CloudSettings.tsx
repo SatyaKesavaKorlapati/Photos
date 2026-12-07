@@ -74,6 +74,10 @@ function CacheSection() {
         </div>
       </div>
       <div className="row">
+        <div className="rl">Free up space<small>Remove originals that are safely in Google Drive from this computer. They stay in your library.</small></div>
+        <button className="btn" onClick={() => setState({ sheet: { kind: 'offload' } })}>Free Up Space…</button>
+      </div>
+      <div className="row">
         <div className="rl">Clear downloaded originals<small>They download again when you open them. Thumbnails and items kept offline stay.</small></div>
         <button className="btn" disabled={busy || stats.usedBytes === stats.pinnedBytes} onClick={async () => {
           setBusy(true)

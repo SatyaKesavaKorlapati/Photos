@@ -9,6 +9,7 @@ import { Segmented, Slider, Switch } from './Controls'
 import { ConnectionsSheet } from './Share'
 import { CloudSettings } from './cloud/CloudSettings'
 import { ConnectDriveDialog } from './cloud/ConnectDriveDialog'
+import { OffloadWizard } from './cloud/OffloadWizard'
 
 const close = () => setState({ sheet: null })
 
@@ -638,6 +639,6 @@ export function SheetLayer() {
   if (sheet.kind === 'connections') return <ConnectionsSheet />
   if (sheet.kind === 'cloud') return <CloudSettings />
   if (sheet.kind === 'cloud-connect') return <ConnectDriveDialog />
-  if (sheet.kind === 'offload') return null
+  if (sheet.kind === 'offload') return <OffloadWizard assetIds={sheet.assetIds} />
   return <PromptSheet sheet={sheet} />
 }
