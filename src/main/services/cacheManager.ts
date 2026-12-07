@@ -122,6 +122,7 @@ export class CacheManager {
   }
 
   private inside(p: string): boolean {
+    if (!this.deps.root()) return false
     const base = resolve(this.cloudDir()).toLowerCase()
     return resolve(p).toLowerCase().startsWith(base)
   }
@@ -146,6 +147,7 @@ export class CacheManager {
    * dropped, stray files (including half-written `.part` downloads) are deleted.
    */
   async reconcile(): Promise<{ droppedRows: number; removedFiles: number; removedBytes: number }> {
+    if (!this.deps.root()) return { droppedRows: 0, removedFiles: 0, removedBytes: 0 }
     const d = getDb()
     const rows = d.prepare('SELECT id, file_path FROM cache_entries').all() as { id: number; file_path: string }[]
     const known = new Set<string>()

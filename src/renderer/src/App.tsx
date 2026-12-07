@@ -23,6 +23,7 @@ import { Viewer } from './components/Viewer'
 import { Editor } from './editor/Editor'
 import { ShareLayer, openShare } from './components/Share'
 import { GlassFilters } from './components/GlassFilters'
+import { TransferTray } from './components/cloud/TransferTray'
 
 function FloatHeader({ range }: { range: [number, number] | null }) {
   if (!range) return null
@@ -344,6 +345,7 @@ export default function App() {
       <ShareLayer />
       <MenuLayer />
       <SheetLayer />
+      {!viewer && !editor && <TransferTray />}
       <Slideshow />
       {toast && (
         <div key={toast.id} className="toast glass-strong">

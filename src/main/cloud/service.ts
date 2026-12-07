@@ -1,4 +1,4 @@
-import { app, safeStorage, shell } from 'electron'
+import { app, net, safeStorage, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { CloudError, toCloudError } from './errors'
@@ -12,13 +12,15 @@ import { getSettings, setCloudSettings } from '../settings'
 import type { AccountInfo, CloudProvider } from './provider'
 import { Indexer } from '../services/indexer'
 import { hydrateThumb, initThumbnails, rememberLinks, warmThumbs } from '../services/thumbnails'
-import { cachePath, getCacheRoot, setCloudRenderHooks } from '../render'
+import { cachePath, getCacheRoot, getRenderRow, setCloudRenderHooks } from '../render'
 import { cachedCopy, initDownloader, materialize } from '../services/downloader'
 import { CacheManager } from '../services/cacheManager'
+import { OperationQueue, type OperationHandler } from '../services/operationQueue'
+import { getDb } from '../db'
 import { serveCloudRange } from '../services/rangeProxy'
 import { sourcesForFile } from './sources'
-import { parseCloudPath } from './paths'
-import type { CacheStats, CloudConnection, CloudEvent, DriveFolder, IndexProgress, PendingConnection } from '../../shared/cloudContract'
+import { isCloudPath, parseCloudPath } from './paths'
+import type { CacheStats, CloudConnection, CloudEvent, DriveFolder, IndexProgress, OperationKind, PendingConnection } from '../../shared/cloudContract'
 
 let emitFn: (ev: CloudEvent) => void = () => undefined
 let governor: QuotaGovernor | null = null
@@ -42,7 +44,54 @@ export function initCloud(emit: (ev: CloudEvent) => void): void {
     reserve: (bytes) => cache.reserve(bytes)
   })
   setCloudRenderHooks({ thumb: hydrateThumb, materialize: (path, id) => materialize(path, id) })
-  setTimeout(() => void cache.reconcile().catch(() => undefined), 10_000).unref()
+  const q = getQueue()
+  void q.recover().finally(() => {
+    q.prune()
+    q.start()
+    setTimeout(() => void cache.reconcile().catch(() => undefined), 10_000).unref()
+  })
+}
+
+// ---- operation queue ----
+let queue: OperationQueue | null = null
+let probe: { at: number; ok: boolean } | null = null
+
+/** Network check before each queue batch: the OS view, then one authenticated call, cached for 60 s. */
+async function onlineProbe(): Promise<boolean> {
+  if (!net.isOnline()) return false
+  if (probe && Date.now() - probe.at < 60_000) return probe.ok
+  const c = connectionRows().find((r) => r.status === 'active')
+  if (!c) return true
+  const r = await providerFor(c.id).testConnection().catch(() => ({ ok: false, error: undefined }))
+  const ok = r.ok || (!!r.error && r.error.code !== 'E_OFFLINE')
+  probe = { at: Date.now(), ok }
+  return ok
+}
+
+export function getQueue(): OperationQueue {
+  queue ??= new OperationQueue({ handlers: operationHandlers(), online: onlineProbe, emit: emitCloud, cacheRoot: getCacheRoot })
+  return queue
+}
+
+function operationHandlers(): Partial<Record<OperationKind, OperationHandler>> {
+  return {
+    DOWNLOAD_FULL: async (op, ctx) => {
+      if (!op.asset_id) return
+      const r = getRenderRow(op.asset_id)
+      if (!r) return
+      for (const p of [r.original_path, r.live_path]) {
+        if (isCloudPath(p)) await materialize(p!, op.asset_id, { signal: ctx.signal, operationId: op.id, onProgress: ctx.progress })
+      }
+      emitCloud({ type: 'asset-state-changed', assetIds: [op.asset_id] })
+    }
+  }
+}
+
+/** Queues full-resolution downloads so the items open instantly and offline. */
+export function downloadOriginals(assetIds: number[]): number {
+  const ids = (getDb().prepare(`SELECT id FROM assets WHERE id IN (${assetIds.map(() => '?').join(',') || 'NULL'}) AND local_present = 0`).all(...assetIds) as { id: number }[]).map((r) => r.id)
+  for (const id of ids) getQueue().enqueue('DOWNLOAD_FULL', { assetId: id, priority: 30 })
+  return ids.length
 }
 
 let cache: CacheManager | null = null
@@ -309,6 +358,7 @@ export async function shutdownCloud(): Promise<void> {
   for (const r of running.values()) r.abort.abort()
   governor?.flush()
   cache?.flush()
+  queue?.stop()
   for (const id of pending.keys()) await tokenStore().remove(id).catch(() => undefined)
   pending.clear()
 }

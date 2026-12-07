@@ -47,6 +47,10 @@ export function registerCloudIpc(hooks: CloudIpcHooks): void {
   handle(CLOUD.summary, () => cloudSummary(net.isOnline()))
   handle(CLOUD.getCacheStats, () => svc.getCache().stats())
   handle(CLOUD.setCacheCap, (p: { bytes: number }) => svc.setCacheCap(Number(p.bytes)))
+  handle(CLOUD.listOperations, () => svc.getQueue().list())
+  handle(CLOUD.retryOperation, (p: { operationId: number }) => svc.getQueue().retry(Number(p.operationId)))
+  handle(CLOUD.cancelOperation, (p: { operationId: number }) => svc.getQueue().cancel(Number(p.operationId)))
+  handle(CLOUD.downloadOriginals, (p: { assetIds: number[] }) => ({ queued: svc.downloadOriginals((p.assetIds ?? []).map(Number)) }))
   handle(CLOUD.clearCache, async () => {
     await svc.getCache().clear()
     return svc.getCache().stats()

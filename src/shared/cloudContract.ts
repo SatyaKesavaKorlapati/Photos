@@ -21,6 +21,8 @@ export const CLOUD = {
   getQuotaState: 'cloud:getQuotaState',
   retryOperation: 'cloud:retryOperation',
   listOperations: 'cloud:listOperations',
+  cancelOperation: 'cloud:cancelOperation',
+  downloadOriginals: 'cloud:downloadOriginals',
   resolveConflict: 'cloud:resolveConflict',
   verifyAssets: 'cloud:verifyAssets',
   showInDrive: 'cloud:showInDrive',
