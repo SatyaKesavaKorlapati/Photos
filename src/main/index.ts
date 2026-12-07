@@ -19,6 +19,9 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import type { EditRecipe } from '../shared/edits'
 import { connections, destinations, prepareFiles, saveConnections, shareFiles, type ShareConnection } from './share'
 import { ensureDepth } from './depth'
+import { registerCloudIpc } from './ipc/cloud'
+import { initCloud, shutdownCloud } from './cloud/service'
+import { CLOUD } from '../shared/cloudContract'
 
 app.setName('Photos')
 if (process.platform === 'win32') app.setAppUserModelId('com.satyakesava.photos')
@@ -447,6 +450,8 @@ app.whenReady().then(async () => {
   applyTheme(loadSettings(libraryDir))
   handleMediaProtocol()
   registerIpc()
+  initCloud((ev) => send(CLOUD.event, ev))
+  registerCloudIpc({ libraryChanged })
   buildMenu()
   createWindow()
   const launched = incomingFiles(process.argv)
@@ -475,6 +480,10 @@ app.whenReady().then(async () => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
+})
+
+app.on('before-quit', () => {
+  shutdownCloud().catch(() => undefined)
 })
 
 app.on('window-all-closed', () => {

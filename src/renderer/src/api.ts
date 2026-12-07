@@ -49,6 +49,7 @@ interface Api {
   setWallpaper(id: number): Promise<boolean>
   info(): Promise<{ platform: string; libraryDir: string; version: string }>
   pathForFile(f: File): string
+  cloud: { invoke(channel: string, payload?: unknown): Promise<unknown> }
   win: { minimize(): void; maximize(): void; fullscreen(on?: boolean): void; isFullscreen(): Promise<boolean>; close(): void }
   on(channel: 'export:progress', fn: (p: ExportProgress) => void): () => void
   on(channel: 'edit:progress', fn: (p: { id: number; p: number }) => void): () => void
@@ -59,6 +60,7 @@ interface Api {
   on(channel: 'window:state', fn: (p: { maximized?: boolean; fullscreen?: boolean }) => void): () => void
   on(channel: 'menu:command', fn: (cmd: string) => void): () => void
   on(channel: 'open:files', fn: (files: string[]) => void): () => void
+  on(channel: 'cloud:event', fn: (ev: import('../../shared/cloudContract').CloudEvent) => void): () => void
 }
 
 declare global {

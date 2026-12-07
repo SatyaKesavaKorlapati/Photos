@@ -53,6 +53,10 @@ const api = {
   setWallpaper: (id: number) => invoke('asset:wallpaper', id),
   info: () => invoke('app:info'),
   pathForFile: (f: File) => webUtils.getPathForFile(f),
+  cloud: {
+    invoke: (channel: string, payload?: unknown) =>
+      channel.startsWith('cloud:') ? invoke(channel, payload) : Promise.reject(new Error('not a cloud channel'))
+  },
   win: {
     minimize: () => ipcRenderer.send('window:minimize'),
     maximize: () => ipcRenderer.send('window:maximize'),

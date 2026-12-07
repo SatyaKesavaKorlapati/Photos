@@ -77,6 +77,9 @@ export interface CloudProvider {
   listFolders(parentId: string | null): Promise<RemoteFolder[]>
   listTree(rootId: string, opts?: ListTreeOptions): AsyncIterable<RemoteFile[]>
 
+  /** Path of a folder relative to `rootId`, or null when it is not inside the root. */
+  resolveRelativePath(folderId: string, rootId: string): Promise<string | null>
+
   getStartPageToken(): Promise<string>
   /** Incremental delta since the stored cursor. */
   listChanges(pageToken: string): Promise<{ changed: RemoteFile[]; removedFileIds: string[]; newPageToken: string; hasMore: boolean }>

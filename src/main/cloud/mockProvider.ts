@@ -173,6 +173,13 @@ export class MockCloudProvider implements CloudProvider {
     }
   }
 
+  async resolveRelativePath(folderId: string, rootId: string): Promise<string | null> {
+    if (folderId === rootId) return ''
+    if (!this.isUnder(folderId, rootId)) return null
+    await this.call('get')
+    return this.pathOf(folderId, rootId)
+  }
+
   async getStartPageToken(): Promise<string> {
     await this.call('startPageToken')
     return String(this.changeLog.length)

@@ -1328,3 +1328,22 @@ html[data-motion='reduced'] .lens, html[data-motion='reduced'] .switch .knob::af
   transform: scale(1); transition: transform 0.28s var(--spring), background 0.2s, box-shadow 0.2s;
 }
 .pt-subject:hover, .pt-subject.on { transform: scale(1.18); background: var(--yellow); box-shadow: 0 0 0 3px rgba(255, 214, 10, 0.35), 0 6px 16px rgba(0, 0, 0, 0.4); }
+
+/* ---- Cloud library ---- */
+.cloud-picker .cloud-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 0 0 10px; font-size: 12.5px; color: var(--text-2); }
+.cloud-crumbs span { display: inline-flex; align-items: center; gap: 2px; }
+.cloud-crumbs .link { background: none; border: 0; color: var(--accent); font: inherit; cursor: pointer; padding: 2px 4px; border-radius: 6px; }
+.cloud-crumbs .link:disabled { color: var(--text); cursor: default; font-weight: 600; }
+.cloud-folder-list { max-height: 300px; overflow-y: auto; }
+.row.cloud-folder { width: 100%; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; gap: 10px; }
+.row.cloud-folder:hover { background: var(--hover); }
+.cloud-picked { margin-right: auto; font-size: 12px; color: var(--text-2); }
+.cloud-wait { display: grid; place-items: center; gap: 10px; padding: 36px 0 28px; color: var(--text-2); }
+.cloud-error { margin: 0 0 14px; padding: 10px 12px; border-radius: 10px; background: rgba(255, 69, 58, 0.14); color: var(--text); font-size: 12.5px; line-height: 1.45; word-break: break-word; }
+.cloud-error small { display: block; margin-top: 4px; color: var(--text-2); }
+.cloud-conn .cloud-progress, .cloud-conn .cloud-warn { display: flex; align-items: center; gap: 5px; }
+.cloud-warn { color: var(--yellow) !important; }
+.cloud-meter { height: 5px; margin-top: 7px; border-radius: 3px; background: var(--pill); overflow: hidden; }
+.cloud-meter > div { height: 100%; background: var(--accent); border-radius: 3px; transition: width 0.3s var(--ease); }
+.cloud-meter > div.warn { background: var(--yellow); }
+.cloud-meter > div.bad { background: var(--red); }

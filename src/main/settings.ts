@@ -140,6 +140,11 @@ export function getSettings(): Settings {
 }
 
 export function setSettings(patch: Partial<Settings>): Settings {
+  if (patch.cloud) {
+    // The quota counter, machine id and catalog bookkeeping are owned by the main process.
+    const { quotaUsed: _u, quotaDay: _d, machineId: _m, catalogSeen: _c, ...rest } = patch.cloud
+    patch = { ...patch, cloud: rest as CloudSettings }
+  }
   current = withCloud(patch, current)
   persist()
   return current

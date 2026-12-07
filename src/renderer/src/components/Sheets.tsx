@@ -7,6 +7,8 @@ import type { ExportOptions, ExportProgress, ImportProgress, PhotoFormat, VideoF
 import { formatBytes } from '../util'
 import { Segmented, Slider, Switch } from './Controls'
 import { ConnectionsSheet } from './Share'
+import { CloudSettings } from './cloud/CloudSettings'
+import { ConnectDriveDialog } from './cloud/ConnectDriveDialog'
 
 const close = () => setState({ sheet: null })
 
@@ -283,6 +285,14 @@ function SettingsSheet() {
           <div className="row">
             <div className="rl">Share Connections<small>Blip, WhatsApp, the Windows share sheet, and apps or folders you add.</small></div>
             <button className="btn" onClick={() => setState({ sheet: { kind: 'connections' } })}>Edit…</button>
+          </div>
+        </div>
+
+        <div className="group-title">Cloud Library</div>
+        <div className="group-box">
+          <div className="row">
+            <div className="rl">Google Drive<small>Browse photos stored in Drive without downloading them, keep favourites offline, and free up space on this computer.</small></div>
+            <button className="btn" onClick={() => setState({ sheet: { kind: 'cloud' } })}>Manage…</button>
           </div>
         </div>
 
@@ -626,5 +636,8 @@ export function SheetLayer() {
   if (sheet.kind === 'export') return <ExportSheet sheet={sheet} />
   if (sheet.kind === 'shortcuts') return <ShortcutsSheet />
   if (sheet.kind === 'connections') return <ConnectionsSheet />
+  if (sheet.kind === 'cloud') return <CloudSettings />
+  if (sheet.kind === 'cloud-connect') return <ConnectDriveDialog />
+  if (sheet.kind === 'offload') return null
   return <PromptSheet sheet={sheet} />
 }

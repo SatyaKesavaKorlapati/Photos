@@ -40,6 +40,9 @@ export type Sheet =
   | { kind: 'export'; ids: number[]; unmodified?: boolean }
   | { kind: 'shortcuts' }
   | { kind: 'connections' }
+  | { kind: 'cloud' }
+  | { kind: 'cloud-connect' }
+  | { kind: 'offload'; assetIds?: number[] }
   | null
 
 export interface Toast { id: number; text: string; action?: { label: string; run: () => void } }
