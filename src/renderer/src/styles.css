@@ -1389,3 +1389,9 @@ html[data-motion='reduced'] .lens, html[data-motion='reduced'] .switch .knob::af
 .offload-wizard .offload-running { display: flex; gap: 12px; align-items: flex-start; padding: 14px 4px; font-size: 13px; }
 .offload-wizard .offload-running > div { flex: 1; }
 .offload-wizard .offload-running small { display: block; color: var(--text-2); margin-top: 2px; }
+
+.catalog-restore { position: fixed; left: 50%; top: 64px; transform: translateX(-50%); z-index: 1250; width: 440px; display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: 14px; font-size: 12.5px; color: var(--text); }
+.catalog-restore .cr-body { flex: 1; min-width: 0; }
+.catalog-restore b { display: block; font-size: 13px; }
+.catalog-restore small { display: block; margin-top: 3px; color: var(--text-2); line-height: 1.45; }
+.catalog-restore .ok { color: var(--green); }

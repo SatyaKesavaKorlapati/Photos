@@ -46,7 +46,8 @@ export const cloud = {
   getCacheStats: () => call<CacheStats>(CLOUD.getCacheStats),
   setCacheCap: (bytes: number) => call<CacheStats>(CLOUD.setCacheCap, { bytes }),
   clearCache: () => call<CacheStats>(CLOUD.clearCache),
-  syncCatalog: (connectionId: number, direction: CatalogDirection) => call<{ jobId: string }>(CLOUD.syncCatalog, { connectionId, direction }),
+  syncCatalog: (connectionId: number, direction: CatalogDirection) =>
+    call<{ found: boolean; pushed: boolean; added: number; merged: number }>(CLOUD.syncCatalog, { connectionId, direction }),
   getQuotaState: () => call<QuotaState>(CLOUD.getQuotaState),
   retryOperation: (operationId: number) => call<void>(CLOUD.retryOperation, { operationId }),
   listOperations: () => call<OperationView[]>(CLOUD.listOperations),

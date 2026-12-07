@@ -55,6 +55,8 @@ export interface CloudSettings {
   pollMinutes: number
   /** Per connection: the remote manifest writtenAt this machine last saw. */
   catalogSeen: Record<string, number>
+  /** Per connection: fingerprint of the library state last written to its catalog. */
+  catalogFp: Record<string, string>
 }
 
 export const DEFAULTS: Settings = {
@@ -95,7 +97,8 @@ export const DEFAULTS: Settings = {
     quotaUsed: 0,
     quotaDay: '',
     pollMinutes: 15,
-    catalogSeen: {}
+    catalogSeen: {},
+    catalogFp: {}
   }
 }
 
@@ -142,7 +145,7 @@ export function getSettings(): Settings {
 export function setSettings(patch: Partial<Settings>): Settings {
   if (patch.cloud) {
     // The quota counter, machine id and catalog bookkeeping are owned by the main process.
-    const { quotaUsed: _u, quotaDay: _d, machineId: _m, catalogSeen: _c, ...rest } = patch.cloud
+    const { quotaUsed: _u, quotaDay: _d, machineId: _m, catalogSeen: _c, catalogFp: _f, ...rest } = patch.cloud
     patch = { ...patch, cloud: rest as CloudSettings }
   }
   current = withCloud(patch, current)

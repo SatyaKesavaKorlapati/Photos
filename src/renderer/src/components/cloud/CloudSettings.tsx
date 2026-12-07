@@ -189,6 +189,11 @@ export function CloudSettings() {
                 {connections.map((c) => (
                   <div className="row" key={c.id}>
                     <div className="rl">{c.accountEmail}<small>Keep albums, favorites, edits and thumbnails in .photosapp so another computer opens this library quickly. Album deletions do not sync between machines.</small></div>
+                    {c.catalogEnabled && (
+                      <button className="tb-btn" title="Sync catalog now" onClick={() => cloud.syncCatalog(c.id, 'auto')
+                        .then((r) => toast(r.pushed ? `Catalog saved${r.added || r.merged ? ` · merged ${r.added + r.merged} items from another computer` : ''}` : 'Catalog is up to date'))
+                        .catch((e: CloudUiError) => toast(e.message))}><RefreshCw size={14} /></button>
+                    )}
                     <Switch on={c.catalogEnabled} onChange={(v) => cloud.updateConnection(c.id, { catalogEnabled: v }).then(refreshCloud).catch((e: CloudUiError) => toast(e.message))} />
                   </div>
                 ))}

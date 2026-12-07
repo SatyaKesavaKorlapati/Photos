@@ -45,15 +45,17 @@ export class CacheManager {
     return join(this.deps.root(), 'cloud')
   }
 
+  /** Bytes counted against the cap. Sidecars are catalog data: always pinned and outside the cap. */
   used(): { total: number; pinned: number } {
-    const r = getDb().prepare('SELECT COALESCE(SUM(bytes), 0) total, COALESCE(SUM(CASE WHEN pinned = 1 THEN bytes END), 0) pinned FROM cache_entries').get() as
-      { total: number; pinned: number }
+    const r = getDb().prepare(`SELECT COALESCE(SUM(bytes), 0) total, COALESCE(SUM(CASE WHEN pinned = 1 THEN bytes END), 0) pinned
+      FROM cache_entries WHERE variant <> 'sidecar'`).get() as { total: number; pinned: number }
     return r
   }
 
   record(f: CachedFile): void {
     const d = getDb()
-    const keep = (d.prepare('SELECT keep_offline FROM assets WHERE id = ?').get(f.assetId) as { keep_offline: number } | undefined)?.keep_offline ?? 0
+    const keepOffline = (d.prepare('SELECT keep_offline FROM assets WHERE id = ?').get(f.assetId) as { keep_offline: number } | undefined)?.keep_offline ?? 0
+    const keep = keepOffline || f.variant === 'sidecar' ? 1 : 0
     const now = this.now()
     d.prepare(`INSERT INTO cache_entries (asset_id, variant, file_path, bytes, pinned, created_at, last_access_at, access_count)
       VALUES (?, ?, ?, ?, ?, ?, ?, 1)
@@ -130,7 +132,7 @@ export class CacheManager {
   /** Remove Download: drops these assets' cached originals now, pinned or not. Returns bytes freed. */
   async drop(assetIds: number[]): Promise<number> {
     if (!assetIds.length) return 0
-    const rows = getDb().prepare(`SELECT id, asset_id, variant, file_path, bytes, pinned FROM cache_entries WHERE asset_id IN (${assetIds.map(() => '?').join(',')})`)
+    const rows = getDb().prepare(`SELECT id, asset_id, variant, file_path, bytes, pinned FROM cache_entries WHERE variant <> 'sidecar' AND asset_id IN (${assetIds.map(() => '?').join(',')})`)
       .all(...assetIds) as unknown as EntryRow[]
     let freed = 0
     for (const r of rows) if (await this.remove(r)) freed += r.bytes
@@ -145,7 +147,7 @@ export class CacheManager {
 
   pin(assetIds: number[], pinned: boolean): void {
     if (!assetIds.length) return
-    getDb().prepare(`UPDATE cache_entries SET pinned = ? WHERE asset_id IN (${assetIds.map(() => '?').join(',')})`).run(pinned ? 1 : 0, ...assetIds)
+    getDb().prepare(`UPDATE cache_entries SET pinned = ? WHERE variant <> 'sidecar' AND asset_id IN (${assetIds.map(() => '?').join(',')})`).run(pinned ? 1 : 0, ...assetIds)
     if (!pinned && this.used().total > this.deps.cap() * HIGH_WATER) void this.evictTo(this.deps.cap() * LOW_WATER)
   }
 

@@ -13,11 +13,12 @@ import type { AccountInfo, CloudProvider } from './provider'
 import { Indexer } from '../services/indexer'
 import { hydrateThumb, initThumbnails, rememberLinks, warmThumbs } from '../services/thumbnails'
 import { cachePath, getCacheRoot, getRenderRow, setCloudRenderHooks } from '../render'
-import { cachedCopy, initDownloader, materialize } from '../services/downloader'
+import { cacheFileFor, cachedCopy, initDownloader, materialize } from '../services/downloader'
 import { CacheManager } from '../services/cacheManager'
 import { OperationQueue, type OperationHandler } from '../services/operationQueue'
 import { initOffload } from '../services/offloadService'
-import { assetHandlers, type AssetActionDeps } from './assetActions'
+import { assetHandlers, keepOffline, type AssetActionDeps } from './assetActions'
+import { catalogFingerprint, syncCatalog, type CatalogDeps, type SyncResult } from '../services/catalogSync'
 import { getDb } from '../db'
 import { serveCloudRange } from '../services/rangeProxy'
 import { sourcesForFile } from './sources'
@@ -96,6 +97,72 @@ function operationHandlers(): Partial<Record<OperationKind, OperationHandler>> {
     }
   }
 }
+
+// ---- portable catalog ----
+const catalogRuns = new Map<number, Promise<SyncResult>>()
+const lastCatalogRun = new Map<number, number>()
+
+function catalogDeps(): CatalogDeps {
+  return {
+    machineId: getSettings().cloud.machineId,
+    seen: (id) => getSettings().cloud.catalogSeen[String(id)] ?? 0,
+    setSeen: (id, at) => setCloudSettings({ catalogSeen: { ...getSettings().cloud.catalogSeen, [String(id)]: at } }),
+    emit: emitCloud,
+    thumbPath: (id) => cachePath('thumbs', id),
+    sidecarPath: (fileId, name) => cacheFileFor(getCacheRoot(), fileId, name),
+    onSidecar: (assetId, filePath, bytes) => getCache().record({ assetId, variant: 'sidecar', filePath, bytes }),
+    onKeepOffline: (ids) => void keepOffline(actionDeps, ids, true)
+  }
+}
+
+/** Runs one catalog round for a connection; concurrent requests share it. */
+export function runCatalog(connectionId: number, direction: 'push' | 'pull' | 'auto' | 'check'): Promise<SyncResult> {
+  const busy = catalogRuns.get(connectionId)
+  if (busy) return busy
+  const row = connectionRow(connectionId)
+  if (!row) return Promise.reject(new CloudError('E_NOT_FOUND', 'Unknown cloud connection'))
+  const job = syncCatalog(row, providerFor(connectionId), direction, catalogDeps())
+    .then((r) => {
+      lastCatalogRun.set(connectionId, Date.now())
+      if (r.pushed) setCloudSettings({ catalogFp: { ...getSettings().cloud.catalogFp, [String(connectionId)]: catalogFingerprint(connectionId) } })
+      if (r.pulled && (r.pulled.added || r.pulled.merged)) {
+        emitCloud({ type: 'asset-state-changed', assetIds: r.pulled.assetIds.slice(0, 5000) })
+        hooks.libraryChanged()
+      }
+      return r
+    })
+    .catch((e) => {
+      const ce = toCloudError(e)
+      if (ce.code === 'E_REAUTH_REQUIRED') markReauth(connectionId)
+      throw ce
+    })
+    .finally(() => catalogRuns.delete(connectionId))
+  catalogRuns.set(connectionId, job)
+  return job
+}
+
+const catalogDirty = (id: number): boolean => getSettings().cloud.catalogFp[String(id)] !== catalogFingerprint(id)
+
+/** Hourly: write when this library changed, otherwise only look for another machine's newer catalog. */
+function catalogTick(): void {
+  for (const c of connectionRows()) {
+    if (c.status !== 'active' || catalogRuns.has(c.id)) continue
+    if (Date.now() - (lastCatalogRun.get(c.id) ?? 0) < 60 * 60_000) continue
+    void runCatalog(c.id, c.catalog_enabled && catalogDirty(c.id) ? 'auto' : 'check').catch(() => undefined)
+  }
+}
+
+/** On a clean exit: write catalogs that have unsaved changes, giving up after `timeoutMs`. */
+export async function flushCatalogs(timeoutMs: number): Promise<void> {
+  const dirty = connectionRows().filter((c) => c.status === 'active' && c.catalog_enabled && catalogDirty(c.id))
+  if (!dirty.length) return
+  await Promise.race([
+    Promise.allSettled(dirty.map((c) => runCatalog(c.id, 'auto'))),
+    new Promise((r) => setTimeout(r, timeoutMs))
+  ])
+}
+
+export const needsCatalogFlush = (): boolean => connectionRows().some((c) => c.status === 'active' && c.catalog_enabled && catalogDirty(c.id))
 
 /** Queues full-resolution downloads so the items open instantly and offline. */
 export function downloadOriginals(assetIds: number[]): number {
@@ -315,7 +382,11 @@ export function startIndex(connectionId: number, mode: 'full' | 'incremental'): 
   const jobId = ix.progress.jobId
   jobs.set(jobId, { ...ix.progress })
   running.set(connectionId, { jobId, abort })
-  ix.run()
+  // First contact on this computer: an existing .photosapp catalog makes the library browsable before the Drive walk.
+  const restore = mode === 'full' && !row.last_indexed_at
+    ? runCatalog(connectionId, 'pull').then(() => undefined, () => undefined)
+    : Promise.resolve()
+  restore.then(() => ix.run())
     .then((r) => {
       patchConnection(connectionId, { changes_page_token: r.pageToken, last_indexed_at: Date.now(), last_error: null, ...(row.status === 'error' ? { status: 'active' } : {}) })
       hooks.libraryChanged()
@@ -359,6 +430,7 @@ export function startPolling(): void {
         startIndex(c.id, c.changes_page_token ? 'incremental' : 'full')
       } catch { /* surfaced through connection status */ }
     }
+    catalogTick()
   }, 60_000)
   pollTimer.unref?.()
 }

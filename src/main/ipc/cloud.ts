@@ -1,5 +1,5 @@
 import { ipcMain, net } from 'electron'
-import { CLOUD, type OffloadPreset } from '../../shared/cloudContract'
+import { CLOUD, type CatalogDirection, type OffloadPreset } from '../../shared/cloudContract'
 import { freeUpLocalSpace, offloadCandidates } from '../services/offloadService'
 import { assetStatus, keepOffline, removeDownloads, verifyAssets } from '../cloud/assetActions'
 import { toCloudError } from '../cloud/errors'
@@ -59,6 +59,10 @@ export function registerCloudIpc(hooks: CloudIpcHooks): void {
   handle(CLOUD.removeDownloads, async (p: { assetIds: number[] }) => ({ freedBytes: await removeDownloads(svc.actionDeps, (p.assetIds ?? []).map(Number)) }))
   handle(CLOUD.verifyAssets, (p: { assetIds: number[] }) => verifyAssets(svc.actionDeps, (p.assetIds ?? []).map(Number)))
   handle(CLOUD.getAssetStatus, (p: { assetIds: number[] }) => assetStatus((p.assetIds ?? []).map(Number), svc.isDownloading))
+  handle(CLOUD.syncCatalog, async (p: { connectionId: number; direction: CatalogDirection }) => {
+    const r = await svc.runCatalog(Number(p.connectionId), p.direction === 'push' || p.direction === 'pull' ? p.direction : 'auto')
+    return { found: r.found, pushed: r.pushed, added: r.pulled?.added ?? 0, merged: r.pulled?.merged ?? 0 }
+  })
   handle(CLOUD.listOperations, () => svc.getQueue().list())
   handle(CLOUD.retryOperation, (p: { operationId: number }) => svc.getQueue().retry(Number(p.operationId)))
   handle(CLOUD.cancelOperation, (p: { operationId: number }) => svc.getQueue().cancel(Number(p.operationId)))

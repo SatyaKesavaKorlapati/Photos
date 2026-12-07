@@ -20,12 +20,10 @@ import type { EditRecipe } from '../shared/edits'
 import { connections, destinations, prepareFiles, saveConnections, shareFiles, type ShareConnection } from './share'
 import { ensureDepth } from './depth'
 import { registerCloudIpc } from './ipc/cloud'
-import { initCloud, setCloudHooks, shutdownCloud, startPolling } from './cloud/service'
+import { flushCatalogs, initCloud, needsCatalogFlush, openCloudFile, setCloudHooks, shutdownCloud, startPolling } from './cloud/service'
 import { CLOUD } from '../shared/cloudContract'
 import { isCloudPath } from './cloud/paths'
 import { cachedCopy } from './services/downloader'
-import { openCloudFile } from './cloud/service'
-
 app.setName('Photos')
 if (process.platform === 'win32') app.setAppUserModelId('com.satyakesava.photos')
 registerSchemes()
@@ -464,6 +462,7 @@ app.whenReady().then(async () => {
   setCloudHooks({ libraryChanged, appActive: () => !!win && win.isVisible() && !win.isMinimized() })
   registerCloudIpc({ libraryChanged })
   startPolling()
+  cloudReady = true
   buildMenu()
   createWindow()
   const launched = incomingFiles(process.argv)
@@ -494,7 +493,16 @@ app.whenReady().then(async () => {
   })
 })
 
-app.on('before-quit', () => {
+let cloudReady = false
+let catalogFlushed = false
+app.on('before-quit', (e) => {
+  if (!catalogFlushed && cloudReady && needsCatalogFlush()) {
+    // Clean exit writes pending catalog changes so another computer sees them; never holds quit for more than 8 s.
+    e.preventDefault()
+    catalogFlushed = true
+    flushCatalogs(8000).catch(() => undefined).finally(() => app.quit())
+    return
+  }
   shutdownCloud().catch(() => undefined)
 })
 
