@@ -32,6 +32,13 @@ export interface AssetGroup {
  */
 const STEM = /^(IMG_|[A-Z]{4})([EOA]?)(\d{4,5})$/i
 
+/** The companion-group key of a file name and its variant letter (E edited, O original adjustments). */
+export function stemKey(name: string): { key: string; variant: string } {
+  const stem = basename(name, extname(name))
+  const m = stem.match(STEM)
+  return m ? { key: (m[1] + m[3]).toUpperCase(), variant: m[2].toUpperCase() } : { key: stem.toUpperCase(), variant: '' }
+}
+
 export async function walk(root: string, out: ScannedFile[] = [], onDir?: (dir: string) => void): Promise<ScannedFile[]> {
   onDir?.(root)
   let entries

@@ -10,7 +10,8 @@ import { SCOPE_FILE, SCOPE_READONLY } from './google/fields'
 import { connectionRow, connectionRows, deleteConnection, insertConnection, patchConnection, setPriorities, toConnection } from './connections'
 import { getSettings, setCloudSettings } from '../settings'
 import type { AccountInfo, CloudProvider } from './provider'
-import type { CloudConnection, CloudEvent, DriveFolder, PendingConnection } from '../../shared/cloudContract'
+import { Indexer } from '../services/indexer'
+import type { CloudConnection, CloudEvent, DriveFolder, IndexProgress, PendingConnection } from '../../shared/cloudContract'
 
 let emitFn: (ev: CloudEvent) => void = () => undefined
 let governor: QuotaGovernor | null = null
@@ -145,6 +146,7 @@ export async function cancelPending(pendingId: string): Promise<void> {
 export const listConnections = (): CloudConnection[] => connectionRows().map(toConnection)
 
 export async function removeConnection(id: number): Promise<number[]> {
+  running.get(id)?.abort.abort()
   const t = await tokenStore().load(id).catch(() => null)
   if (t) await revokeToken(t.refresh_token)
   await tokenStore().remove(id)
@@ -170,7 +172,86 @@ export async function updateConnection(id: number, patch: { catalogEnabled?: boo
   return toConnection(connectionRow(id)!)
 }
 
+// ---- indexing ----
+const jobs = new Map<string, IndexProgress>()
+const running = new Map<number, { jobId: string; abort: AbortController }>()
+let hooks: { libraryChanged(): void; appActive(): boolean } = { libraryChanged: () => undefined, appActive: () => true }
+
+export function setCloudHooks(h: Partial<typeof hooks>): void {
+  hooks = { ...hooks, ...h }
+}
+
+export function startIndex(connectionId: number, mode: 'full' | 'incremental'): { jobId: string } {
+  const busy = running.get(connectionId)
+  if (busy) return { jobId: busy.jobId }
+  const row = connectionRow(connectionId)
+  if (!row) throw new CloudError('E_NOT_FOUND', 'Unknown cloud connection')
+  const provider = providerFor(connectionId)
+  const abort = new AbortController()
+  const ix = new Indexer(row, provider, mode, {
+    signal: abort.signal,
+    onProgress: (p) => {
+      jobs.set(p.jobId, p)
+      emitCloud({ type: 'index-progress', progress: p })
+    },
+    onBatch: (ids) => {
+      if (ids.length) emitCloud({ type: 'asset-state-changed', assetIds: ids })
+      hooks.libraryChanged()
+    }
+  })
+  const jobId = ix.progress.jobId
+  jobs.set(jobId, { ...ix.progress })
+  running.set(connectionId, { jobId, abort })
+  ix.run()
+    .then((r) => {
+      patchConnection(connectionId, { changes_page_token: r.pageToken, last_indexed_at: Date.now(), last_error: null, ...(row.status === 'error' ? { status: 'active' } : {}) })
+      hooks.libraryChanged()
+      afterIndex?.(connectionId, ix.touchedIds())
+    })
+    .catch((e: CloudError) => {
+      if (e.code === 'E_REAUTH_REQUIRED') markReauth(connectionId)
+      else if (e.code !== 'E_INTERRUPTED' && e.code !== 'E_OFFLINE' && e.code !== 'E_QUOTA_EXCEEDED') {
+        patchConnection(connectionId, { status: 'error', last_error: e.message })
+        emitCloud({ type: 'connection-status', connectionId, status: 'error', error: e.message })
+      }
+    })
+    .finally(() => running.delete(connectionId))
+  return { jobId }
+}
+
+let afterIndex: ((connectionId: number, assetIds: number[]) => void) | null = null
+export const onIndexed = (fn: typeof afterIndex): void => { afterIndex = fn }
+
+export const indexProgress = (jobId: string): IndexProgress | null => jobs.get(jobId) ?? null
+
+let pollTimer: NodeJS.Timeout | null = null
+let hiddenSince: number | null = null
+
+/** Incremental sync every `pollMinutes` while the app is in use; hourly in conserve mode; paused after 30 min hidden. */
+export function startPolling(): void {
+  if (pollTimer) return
+  pollTimer = setInterval(() => {
+    const active = hooks.appActive()
+    if (active) hiddenSince = null
+    else hiddenSince ??= Date.now()
+    if (hiddenSince && Date.now() - hiddenSince > 30 * 60_000) return
+    const q = getGovernor().state()
+    if (q.blocked) return
+    const every = (q.conserveMode ? 60 : getSettings().cloud.pollMinutes) * 60_000
+    for (const c of connectionRows()) {
+      if (c.status !== 'active' || running.has(c.id)) continue
+      if (Date.now() - (c.last_indexed_at ?? 0) < every) continue
+      try {
+        startIndex(c.id, c.changes_page_token ? 'incremental' : 'full')
+      } catch { /* surfaced through connection status */ }
+    }
+  }, 60_000)
+  pollTimer.unref?.()
+}
+
 export async function shutdownCloud(): Promise<void> {
+  if (pollTimer) clearInterval(pollTimer)
+  for (const r of running.values()) r.abort.abort()
   governor?.flush()
   for (const id of pending.keys()) await tokenStore().remove(id).catch(() => undefined)
   pending.clear()

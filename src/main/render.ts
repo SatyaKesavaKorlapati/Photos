@@ -407,14 +407,14 @@ export async function runBackgroundThumbs(onProgress: (p: { total: number; done:
     for (;;) {
       if (!getSettings().backgroundThumbs) return
       const rows = getDb()
-        .prepare('SELECT id FROM assets WHERE thumb_done = 0 AND meta_done = 1 AND kind = ? ORDER BY taken_at DESC LIMIT ?')
+        .prepare('SELECT id FROM assets WHERE thumb_done = 0 AND meta_done = 1 AND local_present = 1 AND kind = ? ORDER BY taken_at DESC LIMIT ?')
         .all(kind, batch) as { id: number }[]
       if (!rows.length) return
       await Promise.all(rows.map((r) => ensureThumb(r.id, 'low').catch(() => undefined).finally(tick)))
     }
   }
   try {
-    const remaining = (getDb().prepare('SELECT COUNT(*) n FROM assets WHERE thumb_done = 0').get() as { n: number }).n
+    const remaining = (getDb().prepare('SELECT COUNT(*) n FROM assets WHERE thumb_done = 0 AND local_present = 1').get() as { n: number }).n
     bgTotal = bgDone + remaining
     await Promise.all([drain('photo', 64), drain('video', 6)])
   } finally {

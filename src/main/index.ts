@@ -20,7 +20,7 @@ import type { EditRecipe } from '../shared/edits'
 import { connections, destinations, prepareFiles, saveConnections, shareFiles, type ShareConnection } from './share'
 import { ensureDepth } from './depth'
 import { registerCloudIpc } from './ipc/cloud'
-import { initCloud, shutdownCloud } from './cloud/service'
+import { initCloud, setCloudHooks, shutdownCloud, startPolling } from './cloud/service'
 import { CLOUD } from '../shared/cloudContract'
 
 app.setName('Photos')
@@ -451,7 +451,9 @@ app.whenReady().then(async () => {
   handleMediaProtocol()
   registerIpc()
   initCloud((ev) => send(CLOUD.event, ev))
+  setCloudHooks({ libraryChanged, appActive: () => !!win && win.isVisible() && !win.isMinimized() })
   registerCloudIpc({ libraryChanged })
+  startPolling()
   buildMenu()
   createWindow()
   const launched = incomingFiles(process.argv)

@@ -39,6 +39,8 @@ export function registerCloudIpc(hooks: CloudIpcHooks): void {
     return removed.length
   })
   handle(CLOUD.updateConnection, (p: { id: number; catalogEnabled?: boolean; order?: number[]; status?: 'active' | 'paused' }) => svc.updateConnection(p.id, p))
+  handle(CLOUD.startIndex, (p: { connectionId: number; mode: 'full' | 'incremental' }) => svc.startIndex(p.connectionId, p.mode))
+  handle(CLOUD.getIndexProgress, (p: { jobId: string }) => svc.indexProgress(p.jobId))
   handle(CLOUD.getQuotaState, () => svc.getGovernor().state())
   handle(CLOUD.summary, () => cloudSummary(net.isOnline()))
 }
