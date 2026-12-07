@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { X, MapPin, ShieldCheck, FolderOpen, Wand2, Film } from 'lucide-react'
 import { api, fileManager, isMac } from '../api'
-import { setState } from '../store'
+import { setState, useStore } from '../store'
 import type { AssetDetail } from '../types'
 import { exposureLabel, formatBytes, formatDayLong, formatDuration, formatTime } from '../util'
 import { LiveIcon, PortraitIcon } from './Icons'
 import { StorageCard } from '../cloud/StorageCard'
+import { PlaceTags, placeOf } from './cloud/PlaceTags'
 
 const detailCache = new Map<number, AssetDetail>()
 
@@ -64,12 +65,20 @@ function MiniMap({ lat, lon }: { lat: number; lon: number }) {
   )
 }
 
-function QualityTags({ d }: { d: AssetDetail }) {
+function tagClass(q: string): string {
+  if (q === 'HDR') return ' hdr'
+  if (q === 'Dolby Vision') return ' dv'
+  if (q === 'ProRAW' || q === '4K' || q === '48 MP') return ' accent'
+  return ''
+}
+
+function QualityTags({ d, extra }: { d: AssetDetail; extra?: ReactNode }) {
   return (
-    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+    <div className="qtags">
       {d.quality.map((q) => (
-        <span key={q} className={`qtag${q === 'HDR' ? ' hdr' : q === 'Dolby Vision' ? ' dv' : q === 'ProRAW' || q === '4K' || q === '48 MP' ? ' accent' : ''}`}>{q}</span>
+        <span key={q} className={`qtag${tagClass(q)}`}>{q}</span>
       ))}
+      {extra}
     </div>
   )
 }
@@ -77,6 +86,7 @@ function QualityTags({ d }: { d: AssetDetail }) {
 export function InfoPanel({ id, onClose }: { id: number; onClose?: () => void }) {
   const [v, setV] = useState(0)
   const d = useDetail(id, v)
+  const grid = useStore((s) => s.assets.find((x) => x.id === id))
   const [title, setTitle] = useState('')
   const [caption, setCaption] = useState('')
   const [keywords, setKeywords] = useState('')
@@ -142,7 +152,17 @@ export function InfoPanel({ id, onClose }: { id: number; onClose?: () => void })
             </div>
           )}
           {d.software && <div>Software {d.software}</div>}
-          <div style={{ marginTop: 8 }}><QualityTags d={d} /></div>
+          <div style={{ marginTop: 8 }}>
+            <QualityTags
+              d={d}
+              extra={
+                <PlaceTags
+                  {...placeOf(grid ?? { cs: d.original_path.startsWith('cloud:') ? 'cloud' : '', drive: '' })}
+                  localPath={d.original_path}
+                />
+              }
+            />
+          </div>
         </div>
         {d.kind === 'photo' && <div className="exif">{exif.map((x, i) => <div key={i}>{x}</div>)}</div>}
       </div>

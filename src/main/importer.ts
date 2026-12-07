@@ -124,6 +124,12 @@ export async function runImport(
       }
 
       send({ phase: 'adding', total: fresh.length, done: 0, skipped })
+      const claim = db.prepare(`SELECT id FROM assets WHERE local_present = 0 AND cloud_state = 'cloud_only' AND deleted_at IS NULL
+        AND lower(name) = lower(?) AND size_original = ? LIMIT 1`)
+      const claimUp = db.prepare(`UPDATE assets SET original_path = ?, dir = ?, local_present = 1, cloud_state = 'synced', mtime = ?,
+        edited_path = COALESCE(?, edited_path), live_path = COALESCE(?, live_path),
+        live_edited_path = COALESCE(?, live_edited_path), aae_path = COALESCE(?, aae_path)
+        WHERE id = ? AND local_present = 0`)
       const ins = db.prepare(`INSERT OR IGNORE INTO assets
         (group_key, dir, name, kind, original_path, edited_path, live_path, live_edited_path, aae_path, sidecars,
          size_original, size_total, taken_at, mtime, imported_at, import_id, copied, sha256)
@@ -133,6 +139,15 @@ export async function runImport(
       for (let i = 0; i < fresh.length; i += 500) {
         tx(() => {
           for (const g of fresh.slice(i, i + 500)) {
+            const hit = claim.get(g.name, g.original.size) as { id: number } | undefined
+            if (hit) {
+              claimUp.run(
+                g.original.path, g.dir, g.original.mtime,
+                g.edited?.path ?? null, g.live?.path ?? null, g.liveEdited?.path ?? null, g.aae?.path ?? null, hit.id
+              )
+              added++
+              continue
+            }
             const total = filesOf(g).reduce((n, f) => n + f.size, 0)
             const r = ins.run(
               g.key, g.dir, g.name, g.kind, g.original.path, g.edited?.path ?? null, g.live?.path ?? null, g.liveEdited?.path ?? null,

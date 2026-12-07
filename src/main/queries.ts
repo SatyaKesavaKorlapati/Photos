@@ -18,14 +18,11 @@ export interface GridAsset {
   name: string
   /** Timestamp of the in-app edit render, used to bust cached thumbnails; 0 when unedited. */
   ev: number
-  /** Cloud badge: '' (none), 'cloud' (only in the cloud), 'pinned' (kept offline), 'missing', 'conflict'. */
+  /** Cloud badge: '' (none), 'synced' (here and in Drive), 'cloud' (Drive only), 'pinned', 'missing', 'conflict'. */
   cs: CloudBadge
+  /** Account emails that hold this item, when it is in Drive. */
+  drive: string
 }
-
-export type CloudBadge = '' | 'cloud' | 'pinned' | 'missing' | 'conflict'
-
-const cloudBadge = (r: any): CloudBadge =>
-  r.cloud_state === 'missing' ? 'missing' : r.cloud_state === 'conflict' ? 'conflict' : r.keep_offline ? 'pinned' : r.local_present === 0 ? 'cloud' : ''
 
 const SUBTYPE_SOURCES = new Set([
   'selfie', 'live', 'portrait', 'panorama', 'screenshot', 'screenrec', 'raw', 'animated', 'slomo', 'cinematic',
@@ -34,7 +31,21 @@ const SUBTYPE_SOURCES = new Set([
 
 const COLS = `id, taken_at AS t, COALESCE(width,0) AS w, COALESCE(height,0) AS h, kind, COALESCE(duration,0) AS dur, favorite,
   subtypes AS sub, rotation AS rot, live_style, edited_path, aae_path, hidden, name, user_edit_at, user_render, user_edits,
-  local_present, keep_offline, cloud_state`
+  local_present, keep_offline, cloud_state,
+  (SELECT group_concat(email, ' · ') FROM (
+    SELECT DISTINCT c.account_email AS email FROM cloud_asset_sources s
+    JOIN cloud_connections c ON c.id = s.cloud_connection_id
+    WHERE s.asset_id = assets.id AND s.role = 'primary')) AS drive`
+
+export type CloudBadge = '' | 'synced' | 'cloud' | 'pinned' | 'missing' | 'conflict'
+
+const cloudBadge = (r: any): CloudBadge =>
+  r.cloud_state === 'missing' ? 'missing'
+    : r.cloud_state === 'conflict' ? 'conflict'
+    : r.keep_offline ? 'pinned'
+    : r.local_present === 0 ? 'cloud'
+    : r.cloud_state === 'synced' && r.drive ? 'synced'
+    : ''
 
 const editedDims = (r: any): { w: number; h: number } | null => {
   if (!r.user_render || !r.user_edits) return null
@@ -52,7 +63,7 @@ const toGrid = (r: any): GridAsset => {
     id: r.id, t: r.t, w: d?.w ?? r.w, h: d?.h ?? r.h, video: r.kind === 'video', dur: r.dur, fav: !!r.favorite, sub: r.sub ?? '',
     rot: r.rot ?? 0, live: (r.sub ?? '').includes('live') ? r.live_style ?? 'live' : null,
     edited: (r.sub ?? '').includes('edited') || !!r.user_render, hidden: !!r.hidden, name: r.name, ev: r.user_render ? r.user_edit_at ?? 0 : 0,
-    cs: cloudBadge(r)
+    cs: cloudBadge(r), drive: r.drive ?? ''
   }
 }
 
@@ -130,6 +141,10 @@ export function listAssets(source: string): GridAsset[] {
       params = [Number(arg)]
       break
     case 'folder': where += ' AND dir = ?'; params = [arg]; break
+    case 'drive':
+      where += ' AND id IN (SELECT asset_id FROM cloud_asset_sources WHERE cloud_connection_id = ?)'
+      params = [Number(arg)]
+      break
     case 'import': where += ' AND import_id = ?'; params = [Number(arg)]; break
     case 'search': {
       const s = searchWhere(arg)
@@ -164,7 +179,11 @@ export function sidebarCounts(): Record<string, number> {
     .prepare(`SELECT COUNT(*) n FROM assets WHERE ${LIVE} AND (size_original, taken_at) IN (SELECT size_original, taken_at FROM assets
       WHERE deleted_at IS NULL GROUP BY size_original, taken_at HAVING COUNT(*) > 1)`)
     .get() as { n: number }
+  const drives = db.prepare(`SELECT s.cloud_connection_id id, COUNT(DISTINCT s.asset_id) n
+    FROM cloud_asset_sources s JOIN assets a ON a.id = s.asset_id
+    WHERE a.deleted_at IS NULL AND a.hidden = 0 GROUP BY s.cloud_connection_id`).all() as { id: number; n: number }[]
   const out: Record<string, number> = { duplicates: dup.n }
+  for (const d of drives) out[`drive:${d.id}`] = d.n
   for (const [k, v] of Object.entries(row)) out[k] = v ?? 0
   return out
 }
@@ -286,9 +305,9 @@ export function removeFromAlbum(albumId: number, ids: number[]): void {
   getDb().prepare(`DELETE FROM album_assets WHERE album_id = ? AND asset_id IN (${inList(ids)})`).run(albumId, ...ids)
 }
 
-export function listFolders(): { dir: string; name: string; count: number; coverId: number }[] {
+export function listFolders(): { dir: string; name: string; count: number; coverId: number; bytes: number }[] {
   return getDb()
-    .prepare(`SELECT dir, COUNT(*) AS count, MAX(id) AS coverId FROM assets WHERE ${LIVE} GROUP BY dir ORDER BY dir`)
+    .prepare(`SELECT dir, COUNT(*) AS count, MAX(id) AS coverId, COALESCE(SUM(size_total), 0) AS bytes FROM assets WHERE ${LIVE} GROUP BY dir ORDER BY dir`)
     .all()
     .map((r: any) => ({ ...r, name: basename(r.dir) }))
 }

@@ -4,6 +4,7 @@ import { api, isMac } from '../api'
 import { exportAssets, rotate, toggleFavorite } from '../actions'
 import { openShare } from './Share'
 import { applyFilter, getState, navigate, setState, updateSettings, useStore } from '../store'
+import { cloudSnapshot, useCloud } from '../cloud/client'
 import type { ShowFilter, Suggestion } from '../types'
 import { countLabel, rangeLabel } from '../util'
 import { openMenu } from './Menu'
@@ -93,6 +94,10 @@ export function sourceTitle(source: string): string {
   if (source.startsWith('folder:')) return s.folders.find((f) => f.dir === source.slice(7))?.name ?? 'Folder'
   if (source.startsWith('import:')) return 'Import'
   if (source.startsWith('search:')) return `“${source.slice(7)}”`
+  if (source.startsWith('drive:')) {
+    const c = cloudSnapshot().connections.find((x) => x.id === Number(source.slice(6)))
+    return c ? (c.rootFolderPath.split('/').filter(Boolean).pop() || c.accountEmail) : 'Google Drive'
+  }
   return TITLES[source] ?? source
 }
 
@@ -184,6 +189,9 @@ export function Toolbar({ visibleRange }: { visibleRange: [number, number] | nul
   const source = useStore((s) => s.source)
   const assets = useStore((s) => s.assets)
   const filter = useStore((s) => s.filter)
+  const where = useStore((s) => s.where)
+  const drives = useCloud((s) => s.connections)
+  const showPlaceTags = useStore((s) => s.settings?.showPlaceTags !== false)
   const view = useStore((s) => s.view)
   const zoom = useStore((s) => s.zoom)
   const selection = useStore((s) => s.selection)
@@ -193,7 +201,7 @@ export function Toolbar({ visibleRange }: { visibleRange: [number, number] | nul
   const selectMode = useStore((s) => s.selectMode)
   const ids = [...selection]
   const isGrid = !['memories', 'albums', 'imports'].includes(source) && (source !== 'library' || view === 'all')
-  const shown = applyFilter(assets, filter)
+  const shown = applyFilter(assets, filter, where)
   const selAssets = assets.filter((a) => selection.has(a.id))
   const allFav = selAssets.length > 0 && selAssets.every((a) => a.fav)
 
@@ -234,7 +242,7 @@ export function Toolbar({ visibleRange }: { visibleRange: [number, number] | nul
       {isGrid && (
         <div className="tb-group glass">
           <button
-            className={`tb-btn${filter !== 'all' ? ' on' : ''}`}
+            className={`tb-btn${filter !== 'all' || where !== 'all' ? ' on' : ''}`}
             title="Filter"
             onClick={(e) =>
               openMenu(e.currentTarget.getBoundingClientRect(), [
@@ -245,11 +253,24 @@ export function Toolbar({ visibleRange }: { visibleRange: [number, number] | nul
                   onClick: () => setState({ filter: f })
                 })),
                 { separator: true },
+                { header: true, label: 'Where' },
+                { label: 'Everywhere', checked: where === 'all', onClick: () => setState({ where: 'all' }) },
+                { label: 'On this computer', checked: where === 'local', onClick: () => setState({ where: 'local' }) },
+                { label: 'Only on this computer', checked: where === 'device', onClick: () => setState({ where: 'device' }) },
+                { label: 'In Google Drive', checked: where === 'cloud', onClick: () => setState({ where: 'cloud' }) },
+                { label: 'Only in Google Drive', checked: where === 'cloudonly', onClick: () => setState({ where: 'cloudonly' }) },
+                ...drives.map((c) => ({
+                  label: c.rootFolderPath.split('/').filter(Boolean).pop() || c.accountEmail,
+                  checked: where === `acct:${c.accountEmail}`,
+                  onClick: () => setState({ where: `acct:${c.accountEmail}` })
+                })),
+                { separator: true },
                 { header: true, label: 'View' },
                 { label: 'Square Thumbnails', checked: !!settings?.squareThumbs, onClick: () => updateSettings({ squareThumbs: true }) },
                 { label: 'Aspect Ratio Thumbnails', checked: !settings?.squareThumbs, onClick: () => updateSettings({ squareThumbs: false }) },
                 { separator: true },
-                { label: 'Show Live Photo & Video Badges', checked: !!settings?.showLiveBadges, onClick: () => updateSettings({ showLiveBadges: !settings?.showLiveBadges }) }
+                { label: 'Show Live Photo & Video Badges', checked: !!settings?.showLiveBadges, onClick: () => updateSettings({ showLiveBadges: !settings?.showLiveBadges }) },
+                { label: 'Show On this Computer & Drive Tags', checked: showPlaceTags, onClick: () => updateSettings({ showPlaceTags: !showPlaceTags }) }
               ])
             }
           >

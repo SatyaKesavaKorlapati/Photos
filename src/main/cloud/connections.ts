@@ -21,6 +21,8 @@ export interface ConnectionRow {
 
 export function toConnection(r: ConnectionRow): CloudConnection {
   const n = getDb().prepare('SELECT COUNT(DISTINCT asset_id) n FROM cloud_asset_sources WHERE cloud_connection_id = ?').get(r.id) as { n: number }
+  const bytes = getDb().prepare(`SELECT COALESCE(SUM(size_total), 0) b FROM assets
+    WHERE deleted_at IS NULL AND hidden = 0 AND id IN (SELECT DISTINCT asset_id FROM cloud_asset_sources WHERE cloud_connection_id = ?)`).get(r.id) as { b: number }
   return {
     id: r.id,
     provider: r.provider,
@@ -33,7 +35,8 @@ export function toConnection(r: ConnectionRow): CloudConnection {
     catalogEnabled: !!r.catalog_enabled,
     lastIndexedAt: r.last_indexed_at,
     lastError: r.last_error,
-    assetCount: n.n
+    assetCount: n.n,
+    bytes: bytes.b
   }
 }
 

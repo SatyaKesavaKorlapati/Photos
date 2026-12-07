@@ -99,9 +99,9 @@ export async function purge(ids: number[]): Promise<boolean> {
   return true
 }
 
-export function exportAssets(ids: number[], mode: 'original' | 'current'): void {
+export function exportAssets(ids: number[], mode: 'original' | 'current' | 'saver'): void {
   if (!ids.length) return
-  setState({ sheet: { kind: 'export', ids, unmodified: mode === 'original' }, menu: null })
+  setState({ sheet: { kind: 'export', ids, unmodified: mode === 'original', saver: mode === 'saver' }, menu: null })
 }
 
 export function openEditor(id: number, tab?: NonNullable<ReturnType<typeof getState>['editor']>['tab']): void {

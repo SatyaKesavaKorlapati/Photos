@@ -66,6 +66,8 @@ export interface CloudConnection {
   lastIndexedAt: number | null
   lastError: string | null
   assetCount: number
+  /** Total size of the photos in this folder. */
+  bytes: number
 }
 
 /** A signed-in account that has not been bound to a root folder yet. */

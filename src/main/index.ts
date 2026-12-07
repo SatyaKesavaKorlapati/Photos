@@ -24,6 +24,7 @@ import { flushCatalogs, initCloud, needsCatalogFlush, openCloudFile, setCloudHoo
 import { CLOUD } from '../shared/cloudContract'
 import { isCloudPath } from './cloud/paths'
 import { cachedCopy } from './services/downloader'
+import { linkLocalCopies } from './services/localLink'
 app.setName('Photos')
 if (process.platform === 'win32') app.setAppUserModelId('com.satyakesava.photos')
 registerSchemes()
@@ -460,6 +461,7 @@ app.whenReady().then(async () => {
   registerIpc()
   initCloud((ev) => send(CLOUD.event, ev))
   setCloudHooks({ libraryChanged, appActive: () => !!win && win.isVisible() && !win.isMinimized() })
+  void linkLocalCopies().then((n) => { if (n) libraryChanged() }).catch(() => undefined)
   registerCloudIpc({ libraryChanged })
   startPolling()
   cloudReady = true

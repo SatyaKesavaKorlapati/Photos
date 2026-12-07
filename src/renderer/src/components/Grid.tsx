@@ -100,7 +100,7 @@ const Cell = memo(function Cell({ a, size, selected, selectMode, fit, badges, au
       {a.fav && size >= 60 && (
         <div className="badge-bl"><Heart size={size > 150 ? 15 : 12} fill="#fff" strokeWidth={0} /></div>
       )}
-      {size >= 60 && <CloudBadge state={a.cs} downloading={downloading} size={size} />}
+      {size >= 60 && <CloudBadge state={a.cs} account={a.drive} downloading={downloading} size={size} />}
       {(selected || selectMode) && size >= 56 && (
         <div className={`check${selected ? ' on' : ''}`}>{selected && <Check size={13} strokeWidth={3.2} />}</div>
       )}
@@ -132,23 +132,38 @@ export function glide(el: HTMLElement, to: number, ms?: number): void {
  * timeline with a date bubble, and double-clicking the track glides there.
  */
 function Scrubber({ scroller, dateAt }: { scroller: HTMLDivElement | null; dateAt: (scrollTop: number) => string }) {
-  const [, force] = useState(0)
   const [visible, setVisible] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [label, setLabel] = useState('')
   const hideTimer = useRef<number>(0)
   const trackRef = useRef<HTMLDivElement>(null)
+  const handleRef = useRef<HTMLDivElement>(null)
+  const raf = useRef(0)
 
   useEffect(() => {
     if (!scroller) return
+    const place = () => {
+      raf.current = 0
+      const handle = handleRef.current
+      const track = trackRef.current
+      if (!handle || !track) return
+      const max = scroller.scrollHeight - scroller.clientHeight
+      const trackH = track.clientHeight || 1
+      const handleH = 44
+      const p = max > 0 ? scroller.scrollTop / max : 0
+      handle.style.top = `${p * (trackH - handleH)}px`
+    }
     const on = () => {
-      force((x) => x + 1)
       setVisible(true)
       window.clearTimeout(hideTimer.current)
       hideTimer.current = window.setTimeout(() => setVisible(false), 1300)
+      if (!raf.current) raf.current = requestAnimationFrame(place)
     }
     scroller.addEventListener('scroll', on, { passive: true })
-    return () => scroller.removeEventListener('scroll', on)
+    return () => {
+      scroller.removeEventListener('scroll', on)
+      if (raf.current) cancelAnimationFrame(raf.current)
+    }
   }, [scroller])
 
   if (!scroller) return null
@@ -185,6 +200,7 @@ function Scrubber({ scroller, dateAt }: { scroller: HTMLDivElement | null; dateA
         }}
       >
         <div
+          ref={handleRef}
           className="scrub-handle glass"
           style={{ top }}
           onPointerDown={(e) => {
@@ -313,7 +329,7 @@ export function PhotoGrid({
     count: rows,
     getScrollElement: () => parentRef.current,
     estimateSize: () => cell + GAP,
-    overscan: 3,
+    overscan: 10,
     paddingStart: GRID_TOP,
     paddingEnd: GRID_BOTTOM,
     scrollPaddingStart: GRID_TOP
@@ -344,11 +360,19 @@ export function PhotoGrid({
   useEffect(() => {
     const el = parentRef.current
     if (!el) return
+    let idle = 0
     const on = () => {
       atBottomRef.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 8
+      if (!el.classList.contains('scrolling')) el.classList.add('scrolling')
+      window.clearTimeout(idle)
+      idle = window.setTimeout(() => el.classList.remove('scrolling'), 120)
     }
     el.addEventListener('scroll', on, { passive: true })
-    return () => el.removeEventListener('scroll', on)
+    return () => {
+      el.removeEventListener('scroll', on)
+      window.clearTimeout(idle)
+      el.classList.remove('scrolling')
+    }
   }, [])
 
   // Double-clicking the toolbar title glides to the newest photos (like tapping the tab on iPhone), or back to the top.

@@ -1,18 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Cloud, CloudDownload, ExternalLink, HardDrive, ShieldCheck, TriangleAlert } from 'lucide-react'
-import type { AssetCloudStatus, CloudState } from '../../../shared/cloudContract'
+import { CloudDownload, ExternalLink, ShieldCheck, TriangleAlert } from 'lucide-react'
+import type { AssetCloudStatus } from '../../../shared/cloudContract'
 import { toast } from '../store'
 import { formatBytes } from '../util'
 import { cloud, CloudUiError, onCloudEvent, useCloud } from './client'
-
-const STATE_LABEL: Record<CloudState, string> = {
-  local_only: 'On this computer only',
-  synced: 'On this computer and in Drive',
-  cloud_only: 'In Drive only',
-  missing: 'Missing from Drive',
-  conflict: 'Different versions'
-}
-
 const when = (t: number | null): string => (t ? new Date(t).toLocaleString() : '—')
 
 /** Info panel "Storage" card. Renders nothing when no account is connected. */
@@ -54,10 +45,6 @@ export function StorageCard({ id }: { id: number }) {
     <div className="info-card">
       <div className="ih">
         <b>Storage</b>
-        <span className={`storage-state s-${st.state}`}>
-          {st.state === 'conflict' ? <TriangleAlert size={12} /> : st.state === 'local_only' ? <HardDrive size={12} /> : <Cloud size={12} />}
-          {st.downloading ? 'Downloading…' : STATE_LABEL[st.state]}
-        </span>
       </div>
       <div className="ib">
         {st.sources.length === 0 && <div>Not found in any connected Drive account.</div>}

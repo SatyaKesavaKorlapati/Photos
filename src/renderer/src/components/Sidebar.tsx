@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Images, Sparkles, Heart, Clock, Video, UserRound, Camera, MonitorPlay, Film, Copy, EyeOff, Trash2, ChevronDown, Plus,
-  Folder, FolderOpen, Download, Settings2, Timer, Sun, LayoutGrid, Lock
+  Folder, FolderOpen, Download, Settings2, Timer, Sun, LayoutGrid, Lock, Cloud
 } from 'lucide-react'
 import { api } from '../api'
 import { addToAlbum, albumMenu, draggedIds, promptNewAlbum } from '../actions'
@@ -12,6 +12,8 @@ import {
   BounceIcon, BurstIcon, CinematicIcon, LiveIcon, LongExposureIcon, LoopIcon, PanoramaIcon, PortraitIcon, RawIcon, SidebarIcon, SlomoIcon
 } from './Icons'
 import { openMenu } from './Menu'
+import { useCloud } from '../cloud/client'
+import { formatBytes } from '../util'
 
 const MEDIA_TYPES: { src: string; label: string; icon: ReactNode }[] = [
   { src: 'videos', label: 'Videos', icon: <Video size={16} /> },
@@ -34,21 +36,26 @@ const MEDIA_TYPES: { src: string; label: string; icon: ReactNode }[] = [
 ]
 
 function Item({
-  src, label, icon, count, indent, onContext, dropAlbum
+  src, label, icon, count, bytes, indent, onContext, dropAlbum, title, wrap
 }: {
   src: string
   label: ReactNode
   icon: ReactNode
   count?: number
+  bytes?: number
   indent?: number
   onContext?: (e: React.MouseEvent) => void
   dropAlbum?: number
+  title?: string
+  /** Two-line label, so a long folder name stays readable without sideways scrolling. */
+  wrap?: boolean
 }) {
   const active = useStore((s) => s.source === src)
   const [drop, setDrop] = useState(false)
   return (
     <button
-      className={`sb-item${active ? ' active' : ''}${drop ? ' drop' : ''}`}
+      title={title}
+      className={`sb-item${active ? ' active' : ''}${drop ? ' drop' : ''}${wrap ? ' wrap' : ''}${bytes ? ' has-size' : ''}`}
       style={indent ? { paddingLeft: 10 + indent * 16 } : undefined}
       onClick={() => navigate(src)}
       onContextMenu={onContext}
@@ -70,8 +77,13 @@ function Item({
       }}
     >
       <span className="ico">{icon}</span>
-      <span className="label">{label}</span>
-      {count !== undefined && count > 0 && <span className="count">{count.toLocaleString()}</span>}
+      <span className="label">{wrap ? <span className="name">{label}</span> : label}</span>
+      {(count !== undefined && count > 0) || bytes ? (
+        <span className="meta">
+          {count !== undefined && count > 0 && <span className="count">{count.toLocaleString()}</span>}
+          {!!bytes && <span className="size">{formatBytes(bytes)}</span>}
+        </span>
+      ) : null}
     </button>
   )
 }
@@ -197,10 +209,13 @@ function StatusFooter() {
   )
 }
 
+const driveName = (path: string, email: string): string => path.split('/').filter(Boolean).pop() || email
+
 export function Sidebar({ peek = false, onLeave }: { peek?: boolean; onLeave?: () => void }) {
   const counts = useStore((s) => s.counts)
   const albums = useStore((s) => s.albums)
   const folders = useStore((s) => s.folders)
+  const drives = useCloud((s) => s.connections)
   return (
     <aside className={`sidebar glass${peek ? ' peek' : ''}`} onMouseLeave={onLeave}>
       <div className="sidebar-top no-drag">
@@ -262,10 +277,27 @@ export function Sidebar({ peek = false, onLeave }: { peek?: boolean; onLeave?: (
           <AlbumTree albums={albums} parent={null} depth={0} />
         </Section>
 
+        {drives.length > 0 && (
+          <Section title="Google Drive">
+            {drives.map((c) => (
+              <Item
+                key={c.id}
+                src={`drive:${c.id}`}
+                wrap
+                label={driveName(c.rootFolderPath, c.accountEmail)}
+                icon={<Cloud size={16} />}
+                count={counts[`drive:${c.id}`]}
+                bytes={c.bytes}
+                title={`${c.accountEmail} · ${c.rootFolderPath}`}
+              />
+            ))}
+          </Section>
+        )}
+
         {folders.length > 0 && (
           <Section title="Folders on Disk" defaultOpen={false}>
             {folders.map((f) => (
-              <Item key={f.dir} src={`folder:${f.dir}`} label={f.name} icon={<Folder size={16} />} count={f.count} />
+              <Item key={f.dir} src={`folder:${f.dir}`} label={f.name} icon={<Folder size={16} />} count={f.count} bytes={f.bytes} />
             ))}
           </Section>
         )}

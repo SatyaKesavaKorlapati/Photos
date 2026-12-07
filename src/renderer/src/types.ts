@@ -13,7 +13,9 @@ export interface GridAsset {
   hidden: boolean
   name: string
   ev: number
-  cs: '' | 'cloud' | 'pinned' | 'missing' | 'conflict'
+  cs: '' | 'synced' | 'cloud' | 'pinned' | 'missing' | 'conflict'
+  /** Account emails that hold this item, when it is in Drive. */
+  drive: string
 }
 
 export type PhotoFormat = 'jpeg' | 'png' | 'tiff' | 'heic' | 'avif' | 'webp'
@@ -52,6 +54,7 @@ export interface FolderEntry {
   name: string
   count: number
   coverId: number
+  bytes: number
 }
 
 export interface ImportEntry {
@@ -90,6 +93,7 @@ export interface Settings {
   autoplayVideos: boolean
   squareThumbs: boolean
   showLiveBadges: boolean
+  showPlaceTags: boolean
   showInfoOverlays: boolean
   reduceTransparency: boolean
   glassIntensity: number

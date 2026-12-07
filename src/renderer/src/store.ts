@@ -37,7 +37,7 @@ export type Sheet =
   | { kind: 'settings' }
   | { kind: 'prompt'; title: string; placeholder: string; confirm: string; initial?: string; onSubmit: (v: string) => void }
   | { kind: 'confirm'; title: string; message: string; confirm: string; danger?: boolean; icon?: ReactNode; onConfirm: () => void; onCancel?: () => void }
-  | { kind: 'export'; ids: number[]; unmodified?: boolean }
+  | { kind: 'export'; ids: number[]; unmodified?: boolean; saver?: boolean }
   | { kind: 'shortcuts' }
   | { kind: 'connections' }
   | { kind: 'cloud' }
@@ -52,6 +52,8 @@ export interface State {
   view: LibraryView
   zoom: number
   filter: ShowFilter
+  /** Where a photo lives: this computer, a Drive account, or both. */
+  where: string
   assets: GridAsset[]
   assetsSource: string
   loading: boolean
@@ -92,6 +94,7 @@ let state: State = {
   view: 'all',
   zoom: 5,
   filter: 'all',
+  where: 'all',
   assets: [],
   assetsSource: '',
   loading: true,
@@ -201,6 +204,7 @@ export function navigate(source: string, opts: { view?: LibraryView; scrollTo?: 
     view: opts.view ?? state.view,
     scrollTarget: opts.scrollTo ?? null,
     filter: source === state.source ? state.filter : 'all',
+    where: source === state.source ? state.where : 'all',
     albumParent: source === 'albums' ? state.albumParent : null
   })
   if (source !== 'hidden' && source !== 'deleted') updateSettings({ lastSource: source })
@@ -213,14 +217,27 @@ export function updateSettings(patch: Partial<Settings>): void {
   api.setSettings(patch)
 }
 
-export function applyFilter(items: GridAsset[], filter: ShowFilter): GridAsset[] {
+const onDevice = (a: GridAsset): boolean => a.cs !== 'cloud' && a.cs !== 'missing'
+const inDrive = (a: GridAsset): boolean => a.cs === 'cloud' || a.cs === 'synced' || a.cs === 'pinned' || a.cs === 'conflict'
+
+export function applyFilter(items: GridAsset[], filter: ShowFilter, where = 'all'): GridAsset[] {
+  let out: GridAsset[]
   switch (filter) {
-    case 'favorites': return items.filter((a) => a.fav)
-    case 'edited': return items.filter((a) => a.edited)
-    case 'photos': return items.filter((a) => !a.video)
-    case 'videos': return items.filter((a) => a.video)
-    default: return items
+    case 'favorites': out = items.filter((a) => a.fav); break
+    case 'edited': out = items.filter((a) => a.edited); break
+    case 'photos': out = items.filter((a) => !a.video); break
+    case 'videos': out = items.filter((a) => a.video); break
+    default: out = items
   }
+  if (where === 'local') return out.filter(onDevice)
+  if (where === 'device') return out.filter((a) => !a.cs)
+  if (where === 'cloud') return out.filter(inDrive)
+  if (where === 'cloudonly') return out.filter((a) => a.cs === 'cloud')
+  if (where.startsWith('acct:')) {
+    const email = where.slice(5)
+    return out.filter((a) => a.drive.split(' · ').includes(email))
+  }
+  return out
 }
 
 export function openViewer(ids: number[], id: number, source: string, origin?: DOMRect): void {

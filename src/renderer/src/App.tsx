@@ -87,7 +87,7 @@ function SelectBar() {
       )}
       <div className="sb-label">
         <b>{label}</b>
-        <button className="link" onClick={() => setState({ selection: n === assets.length ? new Set() : new Set(applyFilter(assets, getState().filter).map((a) => a.id)) })}>
+        <button className="link" onClick={() => setState({ selection: n === assets.length ? new Set() : new Set(applyFilter(assets, getState().filter, getState().where).map((a) => a.id)) })}>
           {n === assets.length && n ? 'Deselect All' : 'Select All'}
         </button>
       </div>
@@ -110,11 +110,12 @@ function Content({ onRange, range }: { onRange: (r: [number, number] | null) => 
   const assets = useStore((s) => s.assets)
   const assetsSource = useStore((s) => s.assetsSource)
   const filter = useStore((s) => s.filter)
+  const where = useStore((s) => s.where)
   const loading = useStore((s) => s.loading)
   const counts = useStore((s) => s.counts)
   const hiddenUnlocked = useStore((s) => s.hiddenUnlocked)
   const locked = useStore((s) => !!s.settings?.hiddenLocked)
-  const items = useMemo(() => applyFilter(assets, filter), [assets, filter])
+  const items = useMemo(() => applyFilter(assets, filter, where), [assets, filter, where])
 
   if (source === 'memories') return <Memories />
   if (source === 'albums') return <AlbumsPage />

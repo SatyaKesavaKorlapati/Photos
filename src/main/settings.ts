@@ -8,6 +8,8 @@ export interface Settings {
   autoplayVideos: boolean
   squareThumbs: boolean
   showLiveBadges: boolean
+  /** Cloud and “on this computer” tags next to the format tags. */
+  showPlaceTags: boolean
   showInfoOverlays: boolean
   reduceTransparency: boolean
   /** 0 = frosted, 1 = clear refractive liquid glass. Toolbar, search, popups. */
@@ -65,6 +67,7 @@ export const DEFAULTS: Settings = {
   autoplayVideos: true,
   squareThumbs: true,
   showLiveBadges: true,
+  showPlaceTags: true,
   showInfoOverlays: true,
   reduceTransparency: false,
   glassIntensity: 1,

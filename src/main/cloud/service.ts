@@ -11,6 +11,7 @@ import { connectionRow, connectionRows, deleteConnection, insertConnection, patc
 import { getSettings, setCloudSettings } from '../settings'
 import type { AccountInfo, CloudProvider } from './provider'
 import { Indexer } from '../services/indexer'
+import { linkLocalCopies } from '../services/localLink'
 import { hydrateThumb, initThumbnails, rememberLinks, warmThumbs } from '../services/thumbnails'
 import { cachePath, getCacheRoot, getRenderRow, invalidateCache, setCloudRenderHooks } from '../render'
 import { cacheFileFor, cachedCopy, initDownloader, materialize } from '../services/downloader'
@@ -403,8 +404,9 @@ export function startIndex(connectionId: number, mode: 'full' | 'incremental'): 
     ? runCatalog(connectionId, 'pull').then(() => undefined, () => undefined)
     : Promise.resolve()
   restore.then(() => ix.run())
-    .then((r) => {
+    .then(async (r) => {
       patchConnection(connectionId, { changes_page_token: r.pageToken, last_indexed_at: Date.now(), last_error: null, ...(row.status === 'error' ? { status: 'active' } : {}) })
+      await linkLocalCopies().catch(() => 0)
       hooks.libraryChanged()
       afterIndex?.(connectionId, ix.touchedIds())
       warmThumbs().then((n) => n && hooks.libraryChanged()).catch(() => undefined)

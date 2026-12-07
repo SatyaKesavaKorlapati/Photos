@@ -234,6 +234,7 @@ function SettingsSheet() {
         <div className="group-box">
           <Row label="Square Thumbnails" sub="Off shows the full aspect ratio of each photo." k="squareThumbs" />
           <Row label="Show Live Photo & Video Badges" k="showLiveBadges" />
+          <Row label="Show On this Computer & Drive Tags" sub="The tags next to HEIC and the other format labels." k="showPlaceTags" />
           <Row label="Show Info Overlays" sub="Duration, Live Photo and HDR badges on thumbnails and in the viewer." k="showInfoOverlays" />
           <div className="row">
             <div className="rl">Double-Click<small>Opens the viewer, or jumps straight into Edit.</small></div>
@@ -439,7 +440,9 @@ function ExportSheet({ sheet }: { sheet: Extract<Sheet, { kind: 'export' }> }) {
   const assets = useStore((s) => s.assets)
   const [o, setO] = useState<ExportOptions>(() => {
     try {
-      return { ...DEFAULT_EXPORT, ...JSON.parse(localStorage.getItem('exportOptions') ?? '{}'), unmodified: !!sheet.unmodified }
+      const saved = { ...DEFAULT_EXPORT, ...JSON.parse(localStorage.getItem('exportOptions') ?? '{}'), unmodified: !!sheet.unmodified }
+      if (sheet.saver) return { ...saved, unmodified: false, photoFormat: 'jpeg' as const, quality: 72, size: 'medium' as const, videoQuality: '720' as const, includeMetadata: true }
+      return saved
     } catch {
       return { ...DEFAULT_EXPORT, unmodified: !!sheet.unmodified }
     }
@@ -469,7 +472,7 @@ function ExportSheet({ sheet }: { sheet: Extract<Sheet, { kind: 'export' }> }) {
   return (
     <Backdrop onClose={() => !prog && close()}>
       <div className="sheet export-sheet">
-        <h2>{o.unmodified ? `Export Unmodified Original${sheet.ids.length === 1 ? '' : 's'}` : `Export ${sheet.ids.length.toLocaleString()} ${noun}`}</h2>
+        <h2>{sheet.saver ? 'Download Data Saver' : o.unmodified ? `Export Unmodified Original${sheet.ids.length === 1 ? '' : 's'}` : `Export ${sheet.ids.length.toLocaleString()} ${noun}`}</h2>
         {prog ? (
           <>
             <p className="lead">{prog.current ? `Exporting ${prog.current}…` : 'Choose a destination…'}</p>
