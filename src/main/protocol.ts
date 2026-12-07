@@ -7,6 +7,12 @@ import {
   displayPath, editBasePath, ensureBaseFull, ensureBounce, ensureCompatVideo, ensureFull, ensureLongExposure, ensurePreview, ensureStrip, ensureThumb, getRenderRow, livePath
 } from './render'
 import { depthPath, ensureDepth } from './depth'
+import { isCloudPath } from './cloud/paths'
+
+const isCloudAsset = (id: number): boolean => {
+  const r = getRenderRow(id)
+  return !!r && (isCloudPath(r.original_path) || isCloudPath(displayPath(r)))
+}
 
 const MIME: Record<string, string> = {
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif',
@@ -64,6 +70,23 @@ async function serveFile(path: string, req: Request, cache = true): Promise<Resp
  * media://longexposure/<id>
  * media://compat/<id>      H.264 fallback for unsupported codecs (?which=live)
  */
+const PLACEHOLDER_LABEL: Partial<Record<string, string>> = {
+  E_OFFLINE: 'Offline', E_REAUTH_REQUIRED: 'Reconnect account', E_NOT_FOUND: 'Not in Drive', E_QUOTA_EXCEEDED: 'Paused', E_FORBIDDEN: 'No access'
+}
+
+/** Never a broken image: a cloud fetch that fails renders a labelled tile, uncached so it retries once online. */
+export function placeholder(code: string): Response {
+  const label = PLACEHOLDER_LABEL[code] ?? 'Unavailable'
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<rect width="512" height="512" fill="#2a2a2e"/>
+<path d="M190 300h140a46 46 0 0 0 4-92 70 70 0 0 0-134-14 52 52 0 0 0-10 106z" fill="none" stroke="#8e8e93" stroke-width="14" stroke-linejoin="round"/>
+${code === 'E_OFFLINE' || code === 'E_NOT_FOUND' ? '<path d="M170 170l172 172" stroke="#8e8e93" stroke-width="14" stroke-linecap="round"/>' : ''}
+<text x="256" y="372" fill="#8e8e93" font-family="Segoe UI, -apple-system, sans-serif" font-size="30" text-anchor="middle">${label}</text></svg>`
+  return new Response(svg, { status: 200, headers: { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store', 'X-Cloud-Error': code } })
+}
+
+const errorCode = (e: unknown): string => (e as { code?: string })?.code ?? 'E_UNKNOWN'
+
 export function handleMediaProtocol(): void {
   protocol.handle('media', async (req) => {
     const url = new URL(req.url)
@@ -101,6 +124,7 @@ export function handleMediaProtocol(): void {
         case 'compat': return await serveFile(await ensureCompatVideo(id, url.searchParams.get('which') === 'live' ? 'live' : 'video'), req)
       }
     } catch (e) {
+      if (kind === 'thumb' && isCloudAsset(id)) return placeholder(errorCode(e))
       return new Response(String((e as Error).message), { status: 500 })
     }
     return new Response('not found', { status: 404 })

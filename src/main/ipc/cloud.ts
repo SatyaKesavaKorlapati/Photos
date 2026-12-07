@@ -3,6 +3,7 @@ import { CLOUD } from '../../shared/cloudContract'
 import { toCloudError } from '../cloud/errors'
 import { cloudSummary } from '../cloud/connections'
 import * as svc from '../cloud/service'
+import { prefetchThumbs } from '../services/thumbnails'
 
 type Handler = (payload: any) => unknown
 
@@ -41,6 +42,7 @@ export function registerCloudIpc(hooks: CloudIpcHooks): void {
   handle(CLOUD.updateConnection, (p: { id: number; catalogEnabled?: boolean; order?: number[]; status?: 'active' | 'paused' }) => svc.updateConnection(p.id, p))
   handle(CLOUD.startIndex, (p: { connectionId: number; mode: 'full' | 'incremental' }) => svc.startIndex(p.connectionId, p.mode))
   handle(CLOUD.getIndexProgress, (p: { jobId: string }) => svc.indexProgress(p.jobId))
+  handle(CLOUD.prefetchThumbs, (p: { assetIds: number[] }) => { prefetchThumbs(p.assetIds ?? []) })
   handle(CLOUD.getQuotaState, () => svc.getGovernor().state())
   handle(CLOUD.summary, () => cloudSummary(net.isOnline()))
 }

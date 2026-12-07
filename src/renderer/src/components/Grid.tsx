@@ -8,6 +8,9 @@ import type { GridAsset } from '../types'
 import { formatDuration } from '../util'
 import { LiveIcon } from './Icons'
 import { openMenu } from './Menu'
+import { CloudBadge } from './cloud/CloudBadge'
+import { useThumbPrefetch } from '../cloud/useThumbPrefetch'
+import { useDownloading } from '../cloud/transfers'
 
 const SIZES = [440, 330, 260, 210, 170, 136, 108, 82, 58]
 const sizeAt = (zoom: number): number => {
@@ -44,9 +47,12 @@ const Cell = memo(function Cell({ a, size, selected, selectMode, fit, badges, au
   const [playing, setPlaying] = useState(false)
   const [retry, setRetry] = useState(0)
   const timer = useRef<number>(0)
-  const canPlay = !!a.live && a.live !== 'longexposure' && a.live !== 'off' && autoplayLive && !selectMode
+  // Cloud-only tiles never pull originals: no large previews and no hover playback.
+  const remote = a.cs === 'cloud' || a.cs === 'missing'
+  const downloading = useDownloading(a.id)
+  const canPlay = !!a.live && a.live !== 'longexposure' && a.live !== 'off' && autoplayLive && !selectMode && !remote
   const rot = a.rot ? { transform: `rotate(${-a.rot}deg)${a.rot % 180 && fit ? ` scale(${a.h && a.w ? Math.min(a.w, a.h) / Math.max(a.w, a.h) : 1})` : ''}` } : undefined
-  const src = size * devicePixelRatio > 420 && !a.video ? previewUrl(a.id) : thumbUrl(a.id)
+  const src = size * devicePixelRatio > 420 && !a.video && !remote ? previewUrl(a.id) : thumbUrl(a.id)
   return (
     <div
       className={`cell${selected ? ' selected' : ''}${fit ? ' fit' : ''}${selectMode ? ' selecting' : ''}`}
@@ -94,6 +100,7 @@ const Cell = memo(function Cell({ a, size, selected, selectMode, fit, badges, au
       {a.fav && size >= 60 && (
         <div className="badge-bl"><Heart size={size > 150 ? 15 : 12} fill="#fff" strokeWidth={0} /></div>
       )}
+      {size >= 60 && <CloudBadge state={a.cs} downloading={downloading} size={size} />}
       {(selected || selectMode) && size >= 56 && (
         <div className={`check${selected ? ' on' : ''}`}>{selected && <Check size={13} strokeWidth={3.2} />}</div>
       )}
@@ -389,6 +396,7 @@ export function PhotoGrid({
   }, [viewerOpen])
 
   const vItems = virt.getVirtualItems()
+  useThumbPrefetch(items, vItems[0]?.index ?? -1, vItems[vItems.length - 1]?.index ?? -1, cols, cell + GAP)
   const anchorLayout = useRef({ cols, items })
   useEffect(() => {
     if (!vItems.length) {

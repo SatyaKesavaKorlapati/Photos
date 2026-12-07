@@ -13,6 +13,8 @@ export interface IndexRunOptions {
   onProgress?: (p: IndexProgress) => void
   /** Called after each committed batch so the grid can fill in progressively. */
   onBatch?: (assetIds: number[]) => void
+  /** Every listed file, so short-lived thumbnail links can be kept in memory. */
+  onFiles?: (files: RemoteFile[]) => void
   now?: () => number
 }
 
@@ -83,6 +85,7 @@ export class Indexer {
         const files: RemoteFile[] = []
         for await (const page of this.provider.listTree(this.conn.root_folder_id, { signal: this.opts.signal })) {
           for (const f of page) if (!f.isFolder && f.md5 && classify(f.name)) files.push(f)
+          this.opts.onFiles?.(page)
           track()
           this.emit({ scanned: this.progress.scanned + page.length })
         }
@@ -253,6 +256,7 @@ export class Indexer {
       const r = await this.provider.listChanges(cursor)
       for (const f of r.changed) changed.push(f)
       for (const id of r.removedFileIds) removed.add(id)
+      this.opts.onFiles?.(r.changed)
       cursor = r.newPageToken
       this.emit({ scanned: changed.length + removed.size })
       if (!r.hasMore) break

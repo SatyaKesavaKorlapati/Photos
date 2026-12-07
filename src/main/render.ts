@@ -8,6 +8,7 @@ import workerPath from './thumbWorker?modulePath'
 import { getDb } from './db'
 import { FFMPEG, FFMPEG_HEIC, ffmpeg, ffprobe } from './tools'
 import { getSettings } from './settings'
+import { isCloudPath } from './cloud/paths'
 
 export const THUMB_SIZE = 512
 export const PREVIEW_SIZE = 1600
@@ -17,6 +18,22 @@ const NATIVE = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif', '.bmp
 const HEIF = new Set(['.heic', '.heif'])
 
 let cacheRoot = ''
+
+export interface CloudRenderHooks {
+  /** Thumbnail of an asset whose display file lives only in the cloud. */
+  thumb(id: number): Promise<string>
+  /** A local copy of a `cloud://` file, downloaded into the cloud cache on demand. */
+  materialize(path: string, id: number): Promise<string>
+}
+let cloudHooks: CloudRenderHooks | null = null
+export const setCloudRenderHooks = (h: CloudRenderHooks): void => { cloudHooks = h }
+
+/** Resolves `cloud://` placeholders to a local file; local paths pass through untouched. */
+export async function localFile(path: string, id: number): Promise<string> {
+  if (!isCloudPath(path)) return path
+  if (!cloudHooks) throw new Error('cloud item')
+  return cloudHooks.materialize(path, id)
+}
 
 export function setCacheRoot(dir: string): void {
   cacheRoot = dir
@@ -227,6 +244,12 @@ export function ensureThumb(id: number, priority: 'high' | 'low' = 'high'): Prom
     }
     const r = getRenderRow(id)
     if (!r) throw new Error('missing asset')
+    if (isCloudPath(displayPath(r))) {
+      if (!cloudHooks) throw new Error('cloud item')
+      const p = await cloudHooks.thumb(id)
+      onThumbDone?.(id)
+      return p
+    }
     try {
       if (r.kind === 'video') {
         const preview = cachePath('previews', id)

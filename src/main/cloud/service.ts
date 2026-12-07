@@ -11,6 +11,8 @@ import { connectionRow, connectionRows, deleteConnection, insertConnection, patc
 import { getSettings, setCloudSettings } from '../settings'
 import type { AccountInfo, CloudProvider } from './provider'
 import { Indexer } from '../services/indexer'
+import { hydrateThumb, initThumbnails, rememberLinks, warmThumbs } from '../services/thumbnails'
+import { cachePath, setCloudRenderHooks } from '../render'
 import type { CloudConnection, CloudEvent, DriveFolder, IndexProgress, PendingConnection } from '../../shared/cloudContract'
 
 let emitFn: (ev: CloudEvent) => void = () => undefined
@@ -24,7 +26,17 @@ export const emitCloud = (ev: CloudEvent): void => emitFn(ev)
 export function initCloud(emit: (ev: CloudEvent) => void): void {
   emitFn = emit
   getGovernor()
+  initThumbnails({ provider: providerFor, thumbPath: (id) => cachePath('thumbs', id), conserve: () => getGovernor().state().conserveMode })
+  setCloudRenderHooks({
+    thumb: hydrateThumb,
+    materialize: (path, id) => materializer(path, id)
+  })
 }
+
+let materializer: (path: string, id: number) => Promise<string> = async () => {
+  throw new CloudError('E_OFFLINE', 'Downloading originals is not available yet')
+}
+export const setMaterializer = (fn: typeof materializer): void => { materializer = fn }
 
 export function getGovernor(): QuotaGovernor {
   governor ??= new QuotaGovernor(
@@ -197,7 +209,8 @@ export function startIndex(connectionId: number, mode: 'full' | 'incremental'): 
     onBatch: (ids) => {
       if (ids.length) emitCloud({ type: 'asset-state-changed', assetIds: ids })
       hooks.libraryChanged()
-    }
+    },
+    onFiles: rememberLinks
   })
   const jobId = ix.progress.jobId
   jobs.set(jobId, { ...ix.progress })
@@ -207,6 +220,7 @@ export function startIndex(connectionId: number, mode: 'full' | 'incremental'): 
       patchConnection(connectionId, { changes_page_token: r.pageToken, last_indexed_at: Date.now(), last_error: null, ...(row.status === 'error' ? { status: 'active' } : {}) })
       hooks.libraryChanged()
       afterIndex?.(connectionId, ix.touchedIds())
+      warmThumbs().then((n) => n && hooks.libraryChanged()).catch(() => undefined)
     })
     .catch((e: CloudError) => {
       if (e.code === 'E_REAUTH_REQUIRED') markReauth(connectionId)

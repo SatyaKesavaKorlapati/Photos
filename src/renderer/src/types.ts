@@ -13,6 +13,7 @@ export interface GridAsset {
   hidden: boolean
   name: string
   ev: number
+  cs: '' | 'cloud' | 'pinned' | 'missing' | 'conflict'
 }
 
 export type PhotoFormat = 'jpeg' | 'png' | 'tiff' | 'heic' | 'avif' | 'webp'

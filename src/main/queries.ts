@@ -18,7 +18,14 @@ export interface GridAsset {
   name: string
   /** Timestamp of the in-app edit render, used to bust cached thumbnails; 0 when unedited. */
   ev: number
+  /** Cloud badge: '' (none), 'cloud' (only in the cloud), 'pinned' (kept offline), 'missing', 'conflict'. */
+  cs: CloudBadge
 }
+
+export type CloudBadge = '' | 'cloud' | 'pinned' | 'missing' | 'conflict'
+
+const cloudBadge = (r: any): CloudBadge =>
+  r.cloud_state === 'missing' ? 'missing' : r.cloud_state === 'conflict' ? 'conflict' : r.keep_offline ? 'pinned' : r.local_present === 0 ? 'cloud' : ''
 
 const SUBTYPE_SOURCES = new Set([
   'selfie', 'live', 'portrait', 'panorama', 'screenshot', 'screenrec', 'raw', 'animated', 'slomo', 'cinematic',
@@ -26,7 +33,8 @@ const SUBTYPE_SOURCES = new Set([
 ])
 
 const COLS = `id, taken_at AS t, COALESCE(width,0) AS w, COALESCE(height,0) AS h, kind, COALESCE(duration,0) AS dur, favorite,
-  subtypes AS sub, rotation AS rot, live_style, edited_path, aae_path, hidden, name, user_edit_at, user_render, user_edits`
+  subtypes AS sub, rotation AS rot, live_style, edited_path, aae_path, hidden, name, user_edit_at, user_render, user_edits,
+  local_present, keep_offline, cloud_state`
 
 const editedDims = (r: any): { w: number; h: number } | null => {
   if (!r.user_render || !r.user_edits) return null
@@ -43,7 +51,8 @@ const toGrid = (r: any): GridAsset => {
   return {
     id: r.id, t: r.t, w: d?.w ?? r.w, h: d?.h ?? r.h, video: r.kind === 'video', dur: r.dur, fav: !!r.favorite, sub: r.sub ?? '',
     rot: r.rot ?? 0, live: (r.sub ?? '').includes('live') ? r.live_style ?? 'live' : null,
-    edited: (r.sub ?? '').includes('edited') || !!r.user_render, hidden: !!r.hidden, name: r.name, ev: r.user_render ? r.user_edit_at ?? 0 : 0
+    edited: (r.sub ?? '').includes('edited') || !!r.user_render, hidden: !!r.hidden, name: r.name, ev: r.user_render ? r.user_edit_at ?? 0 : 0,
+    cs: cloudBadge(r)
   }
 }
 
