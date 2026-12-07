@@ -5,7 +5,7 @@ import { basename, extname, join } from 'node:path'
 import sharp from 'sharp'
 import { getDb } from './db'
 import { hevcArgs } from './editRender'
-import { displayPath, getRenderRow } from './render'
+import { displayPath, getRenderRow, localFile } from './render'
 import { FFMPEG, ffmpeg, ffprobe } from './tools'
 
 export type PhotoFormat = 'jpeg' | 'png' | 'tiff' | 'heic' | 'avif' | 'webp'
@@ -143,20 +143,23 @@ export async function runExport(ids: number[], dir: string, o: ExportOptions, on
     }
     try {
       if (o.unmodified) {
-        const list: string[] = [row.original_path, row.edited_path, row.live_path, row.live_edited_path, row.aae_path, ...JSON.parse(row.sidecars || '[]')].filter(Boolean)
+        const paths: string[] = [row.original_path, row.edited_path, row.live_path, row.live_edited_path, row.aae_path, ...JSON.parse(row.sidecars || '[]')].filter(Boolean)
+        const list: string[] = []
+        for (const p of paths) list.push(await localFile(p, r.id))
+        const originalLocal = list[0]
         for (const src of list) {
-          const dest = await uniqueDest(outDir, o.fileName === 'file' ? basename(src) : `${stem}${list.length > 1 && src !== row.original_path ? ` (${basename(src)})` : ''}${extname(src)}`)
+          const dest = await uniqueDest(outDir, o.fileName === 'file' ? basename(src) : `${stem}${list.length > 1 && src !== originalLocal ? ` (${basename(src)})` : ''}${extname(src)}`)
           await copyFile(src, dest)
           await add(dest)
         }
       } else if (r.kind === 'video') {
-        const src = displayPath(r)
+        const src = await localFile(displayPath(r), r.id)
         const ext = o.videoFormat === 'original' ? extname(src) : VIDEO_EXT[o.videoFormat]
         const dest = await uniqueDest(outDir, `${stem}${ext}`)
         await exportVideo(src, dest, o)
         await add(dest)
       } else {
-        const src = displayPath(r)
+        const src = await localFile(displayPath(r), r.id)
         const srcExt = extname(src).toLowerCase()
         const edited = !!r.user_render
         let fmt = o.photoFormat
@@ -195,8 +198,9 @@ export async function runExport(ids: number[], dir: string, o: ExportOptions, on
           await img.toFile(dest)
           await add(dest)
         }
-        const live = r.user_live_render ?? r.live_edited_path ?? r.live_path
-        if (o.includeLive && live) {
+        const liveSrc = r.user_live_render ?? r.live_edited_path ?? r.live_path
+        const live = o.includeLive && liveSrc ? await localFile(liveSrc, r.id) : null
+        if (live) {
           const ext = o.videoFormat === 'original' ? extname(live) : VIDEO_EXT[o.videoFormat]
           const dest = await uniqueDest(outDir, `${stem}${ext}`)
           await exportVideo(live, dest, o)

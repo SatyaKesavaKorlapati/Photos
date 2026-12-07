@@ -3,8 +3,10 @@ import { readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, extname } from 'node:path'
 import sharp from 'sharp'
 import { readHeifAux } from './heifAux'
-import { cachePath, getRenderRow } from './render'
+import { cachePath, getRenderRow, localFile } from './render'
 import { ffmpeg } from './tools'
+import { getDb } from './db'
+import { isCloudPath } from './cloud/paths'
 
 export interface DepthInfo {
   /** media://depth/<id>: R = disparity (white = near), G = portrait matte (white = person), upright like the photo */
@@ -65,8 +67,10 @@ async function build(id: number): Promise<DepthInfo | null> {
     } catch { /* rebuild */ }
   }
   const r = getRenderRow(id)
-  if (!r || r.kind !== 'photo' || !['.heic', '.heif'].includes(extname(r.original_path).toLowerCase())) return null
-  const aux = await readHeifAux(r.original_path).catch(() => null)
+  if (!r || r.kind !== 'photo') return null
+  const name = isCloudPath(r.original_path) ? (getDb().prepare('SELECT name FROM assets WHERE id = ?').get(id) as { name: string }).name : r.original_path
+  if (!['.heic', '.heif'].includes(extname(name).toLowerCase())) return null
+  const aux = await readHeifAux(await localFile(r.original_path, id)).catch(() => null)
   const depth = aux?.aux.find((a) => a.type === 'depth')
   if (!aux || !depth) return null
   mkdirSync(dirname(png), { recursive: true })

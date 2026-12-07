@@ -16,6 +16,7 @@ import { BounceIcon, LiveIcon, LongExposureIcon, LoopIcon, PortraitIcon } from '
 import { InfoPanel, QualityTags, invalidateDetail, useDetail } from './InfoPanel'
 import { openMenu } from './Menu'
 import { sourceTitle, TrafficLights } from './TitleBar'
+import { useDownloadProgress } from '../cloud/transfers'
 
 type LiveStyle = 'live' | 'loop' | 'bounce' | 'longexposure' | 'off'
 
@@ -178,6 +179,10 @@ function Stage({ a, d, showOriginal, liveStyle, chrome, fullscreen, intro, outro
   const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null)
   const [videoSrc, setVideoSrc] = useState<string>('')
   const [converting, setConverting] = useState(false)
+  const [cloudFail, setCloudFail] = useState(false)
+  const [retry, setRetry] = useState(0)
+  const inCloud = a.cs === 'cloud' || a.cs === 'missing'
+  const downloadProgress = useDownloadProgress(a.id)
   const [introDone, setIntroDone] = useState(!intro)
   const holdTimer = useRef<number>(0)
   const tapTimer = useRef<number>(0)
@@ -220,8 +225,10 @@ function Stage({ a, d, showOriginal, liveStyle, chrome, fullscreen, intro, outro
     setFull(false)
     setLivePlaying(false)
     setConverting(false)
-    setVideoSrc(a.video ? videoUrl(a.id, showOriginal) : '')
-  }, [a.id, showOriginal, a.ev])
+    setCloudFail(false)
+    const src = a.video ? videoUrl(a.id, showOriginal) : ''
+    setVideoSrc(src && retry ? `${src}${src.includes('?') ? '&' : '?'}retry=${retry}` : src)
+  }, [a.id, showOriginal, a.ev, retry])
 
   useLayoutEffect(() => {
     if (!intro || introDone || !stage.w) return
@@ -536,6 +543,9 @@ function Stage({ a, d, showOriginal, liveStyle, chrome, fullscreen, intro, outro
               if (!videoSrc.includes('compat')) {
                 setConverting(true)
                 setVideoSrc(compatUrl(a.id))
+              } else if (inCloud) {
+                setConverting(false)
+                setCloudFail(true)
               }
             }}
           />
@@ -557,7 +567,19 @@ function Stage({ a, d, showOriginal, liveStyle, chrome, fullscreen, intro, outro
           <Play size={30} fill="currentColor" />
         </button>
       )}
-      {(!loaded || converting) && (
+      {downloadProgress !== null && !loaded && (
+        <div className="cloud-download glass" role="progressbar" aria-valuenow={Math.round(downloadProgress * 100)}>
+          <span>Downloading from Google Drive…</span>
+          <div className="bar"><i style={{ width: `${Math.max(3, downloadProgress * 100)}%` }} /></div>
+        </div>
+      )}
+      {cloudFail && (
+        <div className="cloud-fail glass" onMouseDown={(e) => e.stopPropagation()}>
+          <span>Can’t reach Google Drive. Check your connection.</span>
+          <button onClick={() => setRetry((n) => n + 1)}>Retry</button>
+        </div>
+      )}
+      {(!loaded || converting) && !cloudFail && downloadProgress === null && (
         <div className="spinner">
           <Spinner size={16} />
           {converting && 'Preparing video for playback…'}

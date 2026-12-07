@@ -1351,3 +1351,8 @@ html[data-motion='reduced'] .lens, html[data-motion='reduced'] .switch .knob::af
 .cloud-badge.missing { color: var(--red); }
 .cloud-badge.conflict { color: var(--yellow); }
 .cloud-ring { display: block; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.35); border-top-color: #fff; animation: spin 0.9s linear infinite; }
+
+.stage .cloud-download, .stage .cloud-fail { position: absolute; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 12px; padding: 9px 14px; border-radius: 12px; font-size: 12px; color: var(--text); }
+.stage .cloud-download .bar { width: 140px; height: 4px; border-radius: 2px; background: rgba(127, 127, 127, 0.3); overflow: hidden; }
+.stage .cloud-download .bar i { display: block; height: 100%; background: var(--accent); transition: width 0.2s linear; }
+.stage .cloud-fail button { padding: 4px 12px; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 600; }

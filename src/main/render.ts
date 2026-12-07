@@ -35,6 +35,8 @@ export async function localFile(path: string, id: number): Promise<string> {
   return cloudHooks.materialize(path, id)
 }
 
+export const getCacheRoot = (): string => cacheRoot
+
 export function setCacheRoot(dir: string): void {
   cacheRoot = dir
   mkdirSync(dir, { recursive: true })
@@ -182,7 +184,7 @@ export function ensureStrip(id: number, original = true): Promise<string> {
     if (await exists(out)) return out
     const r = getRenderRow(id)
     if (!r) throw new Error('missing asset')
-    const src = original ? editBasePath(r) : displayPath(r)
+    const src = await localFile(original ? editBasePath(r) : displayPath(r), id)
     const dur = r.duration || Number((await ffprobe(src)).format?.duration) || 1
     mkdirSync(dirname(out), { recursive: true })
     const n = 14
@@ -278,7 +280,8 @@ export function ensureThumb(id: number, priority: 'high' | 'low' = 'high'): Prom
 export async function ensurePreview(id: number, original = false): Promise<string> {
   const r = getRenderRow(id)
   if (!r) throw new Error('missing asset')
-  const src = displayPath(r, original)
+  if (r.kind === 'video' && isCloudPath(displayPath(r, original))) return ensureThumb(id, 'high')
+  const src = await localFile(displayPath(r, original), id)
   if (r.kind === 'photo' && NATIVE.has(extname(src).toLowerCase())) return src
   if (original && r.kind === 'photo') {
     const outO = cachePath('previews', id, '-o.jpg')
@@ -307,9 +310,10 @@ export function ensureFull(id: number, original = false): Promise<string> {
   return once(`full:${id}:${original}`, async () => {
     const r = getRenderRow(id)
     if (!r) throw new Error('missing asset')
-    const src = displayPath(r, original)
-    if (NATIVE.has(extname(src).toLowerCase())) return src
+    if (r.kind === 'video' && isCloudPath(displayPath(r, original))) return ensureThumb(id, 'high')
     if (await exists(out)) return out
+    const src = await localFile(displayPath(r, original), id)
+    if (NATIVE.has(extname(src).toLowerCase())) return src
     await getPool().run({ src, full: out, thumbSize: THUMB_SIZE, previewSize: PREVIEW_SIZE }, 'high')
     return out
   })
@@ -319,10 +323,10 @@ export function ensureFull(id: number, original = false): Promise<string> {
 export async function ensureBaseFull(id: number): Promise<string> {
   const r = getRenderRow(id)
   if (!r) throw new Error('missing asset')
-  const src = editBasePath(r)
+  const src = await localFile(editBasePath(r), id)
   if (NATIVE.has(extname(src).toLowerCase())) return src
   if (!r.user_render) return ensureFull(id)
-  if (src === r.original_path) return ensureFull(id, true)
+  if (editBasePath(r) === r.original_path) return ensureFull(id, true)
   const out = cachePath('full', id, '-b.jpg')
   return once(`base:${id}`, async () => {
     if (await exists(out)) return out
@@ -342,8 +346,9 @@ export function ensureBounce(id: number): Promise<string> {
   const out = cachePath('live', id, '-bounce.mp4')
   return once(`bounce:${id}`, async () => {
     if (await exists(out)) return out
-    const src = livePath(id)
-    if (!src) throw new Error('not a live photo')
+    const live = livePath(id)
+    if (!live) throw new Error('not a live photo')
+    const src = await localFile(live, id)
     mkdirSync(dirname(out), { recursive: true })
     await ffLimit.run(() =>
       ffmpeg([
@@ -363,8 +368,9 @@ export function ensureLongExposure(id: number): Promise<string> {
   const out = cachePath('live', id, '-longexposure.jpg')
   return once(`longexp:${id}`, async () => {
     if (await exists(out)) return out
-    const src = livePath(id, true)
-    if (!src) throw new Error('not a live photo')
+    const live = livePath(id, true)
+    if (!live) throw new Error('not a live photo')
+    const src = await localFile(live, id)
     const dir = dirname(out)
     mkdirSync(dir, { recursive: true })
     // tmix only emits once its window is full, so the window must not exceed the clip's frame count.
@@ -397,7 +403,7 @@ export function ensureCompatVideo(id: number, which: 'video' | 'live' = 'video')
     if (await exists(out)) return out
     const r = getRenderRow(id)
     if (!r) throw new Error('missing asset')
-    const src = which === 'live' ? livePath(id)! : displayPath(r)
+    const src = await localFile(which === 'live' ? livePath(id)! : displayPath(r), id)
     mkdirSync(dirname(out), { recursive: true })
     await ffLimit.run(() =>
       ffmpeg(['-i', src, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', out]), true)

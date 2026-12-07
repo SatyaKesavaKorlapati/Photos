@@ -12,7 +12,11 @@ import { getSettings, setCloudSettings } from '../settings'
 import type { AccountInfo, CloudProvider } from './provider'
 import { Indexer } from '../services/indexer'
 import { hydrateThumb, initThumbnails, rememberLinks, warmThumbs } from '../services/thumbnails'
-import { cachePath, setCloudRenderHooks } from '../render'
+import { cachePath, getCacheRoot, setCloudRenderHooks } from '../render'
+import { cachedCopy, initDownloader, materialize, type DownloaderDeps } from '../services/downloader'
+import { serveCloudRange } from '../services/rangeProxy'
+import { sourcesForFile } from './sources'
+import { parseCloudPath } from './paths'
 import type { CloudConnection, CloudEvent, DriveFolder, IndexProgress, PendingConnection } from '../../shared/cloudContract'
 
 let emitFn: (ev: CloudEvent) => void = () => undefined
@@ -27,16 +31,36 @@ export function initCloud(emit: (ev: CloudEvent) => void): void {
   emitFn = emit
   getGovernor()
   initThumbnails({ provider: providerFor, thumbPath: (id) => cachePath('thumbs', id), conserve: () => getGovernor().state().conserveMode })
-  setCloudRenderHooks({
-    thumb: hydrateThumb,
-    materialize: (path, id) => materializer(path, id)
-  })
+  initDownloader({ provider: providerFor, cacheRoot: getCacheRoot, emit: emitCloud, ...downloaderHooks })
+  setCloudRenderHooks({ thumb: hydrateThumb, materialize: (path, id) => materialize(path, id) })
 }
 
-let materializer: (path: string, id: number) => Promise<string> = async () => {
-  throw new CloudError('E_OFFLINE', 'Downloading originals is not available yet')
+let downloaderHooks: Partial<Pick<DownloaderDeps, 'onCached' | 'onHit' | 'reserve'>> = {}
+/** The cache manager plugs in here to account for, touch and make room for downloaded originals. */
+export function setDownloaderHooks(h: typeof downloaderHooks): void {
+  downloaderHooks = h
+  initDownloader({ provider: providerFor, cacheRoot: getCacheRoot, emit: emitCloud, ...h })
 }
-export const setMaterializer = (fn: typeof materializer): void => { materializer = fn }
+
+/** Streams a cloud video: a cached copy when there is one, else an HTTP range proxy to Drive. */
+export async function cloudVideoResponse(req: Request, assetId: number, path: string): Promise<Response | string> {
+  const local = cachedCopy(path, assetId)
+  if (local) return local
+  const ref = parseCloudPath(path)
+  if (!ref) throw new CloudError('E_NOT_FOUND', 'Not a cloud file')
+  return serveCloudRange(req, assetId, sourcesForFile(ref.connectionId, ref.fileId), { provider: providerFor })
+}
+
+export async function openCloudFile(path: string): Promise<void> {
+  const ref = parseCloudPath(path)
+  if (!ref) return
+  const local = cachedCopy(path)
+  if (local) {
+    shell.showItemInFolder(local)
+    return
+  }
+  await shell.openExternal(providerFor(ref.connectionId).webLink(ref.fileId))
+}
 
 export function getGovernor(): QuotaGovernor {
   governor ??= new QuotaGovernor(

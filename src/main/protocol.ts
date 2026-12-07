@@ -4,10 +4,18 @@ import { stat } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { Readable } from 'node:stream'
 import {
-  displayPath, editBasePath, ensureBaseFull, ensureBounce, ensureCompatVideo, ensureFull, ensureLongExposure, ensurePreview, ensureStrip, ensureThumb, getRenderRow, livePath
+  cachePath, displayPath, editBasePath, ensureBaseFull, ensureBounce, ensureCompatVideo, ensureFull, ensureLongExposure, ensurePreview, ensureStrip, ensureThumb,
+  getRenderRow, livePath, localFile
 } from './render'
 import { depthPath, ensureDepth } from './depth'
 import { isCloudPath } from './cloud/paths'
+import { cloudVideoResponse } from './cloud/service'
+import { existsSync } from 'node:fs'
+
+async function serveCloud(req: Request, id: number, path: string): Promise<Response> {
+  const r = await cloudVideoResponse(req, id, path)
+  return typeof r === 'string' ? serveFile(r, req, false) : r
+}
 
 const isCloudAsset = (id: number): boolean => {
   const r = getRenderRow(id)
@@ -101,12 +109,15 @@ export function handleMediaProtocol(): void {
         case 'video': {
           const r = getRenderRow(id)
           if (!r) break
-          return await serveFile(displayPath(r, original), req)
+          const p = displayPath(r, original)
+          if (isCloudPath(p)) return await serveCloud(req, id, p)
+          return await serveFile(p, req)
         }
         case 'live': {
           const p = livePath(id, original)
           if (!p) break
-          return await serveFile(p, req)
+          // Live movies are 2–5 MB: fetched whole into the cache so the second view is instant.
+          return await serveFile(await localFile(p, id), req)
         }
         case 'bounce': return await serveFile(await ensureBounce(id), req)
         case 'longexposure': return await serveFile(await ensureLongExposure(id), req)
@@ -114,6 +125,7 @@ export function handleMediaProtocol(): void {
           const r = getRenderRow(id)
           if (!r) break
           if (original && r.kind === 'photo') return await serveFile(await ensureFull(id, true), req, false)
+          if (r.kind === 'video' && isCloudPath(editBasePath(r))) return await serveCloud(req, id, editBasePath(r))
           return await serveFile(r.kind === 'video' ? editBasePath(r) : await ensureBaseFull(id), req, false)
         }
         case 'depth': {
@@ -124,7 +136,20 @@ export function handleMediaProtocol(): void {
         case 'compat': return await serveFile(await ensureCompatVideo(id, url.searchParams.get('which') === 'live' ? 'live' : 'video'), req)
       }
     } catch (e) {
-      if (kind === 'thumb' && isCloudAsset(id)) return placeholder(errorCode(e))
+      if (isCloudAsset(id)) {
+        if (kind === 'thumb') return placeholder(errorCode(e))
+        // Fallback chain: a degraded thumbnail (the viewer shows a "low quality" notice), else a labelled placeholder.
+        if (kind === 'preview' || kind === 'full' || kind === 'base') {
+          const thumb = cachePath('thumbs', id)
+          if (existsSync(thumb)) {
+            const res = await serveFile(thumb, req, false)
+            res.headers.set('X-Cloud-Degraded', errorCode(e))
+            return res
+          }
+          return placeholder(errorCode(e))
+        }
+        return new Response(errorCode(e), { status: 503, headers: { 'X-Cloud-Error': errorCode(e), 'Cache-Control': 'no-store' } })
+      }
       return new Response(String((e as Error).message), { status: 500 })
     }
     return new Response('not found', { status: 404 })

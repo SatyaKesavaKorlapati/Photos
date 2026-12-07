@@ -145,8 +145,9 @@ export class Indexer {
             .run(conflict ? 'conflict' : a.cloud_state === 'conflict' ? 'conflict' : 'synced', verified ? 1 : 0, now, assetId)
         } else if (!joined) {
           // The group's primary can change (the original was removed, the edit remains): keep the row pointing at a live file.
-          d.prepare("UPDATE assets SET cloud_state = 'cloud_only', original_path = ?, name = ? WHERE id = ? AND original_path LIKE 'cloud://%'")
-            .run(cloudPath(this.conn.id, p.fileId), p.name, assetId)
+          // Only within the same account: a twin copy in another account must not steal the row.
+          d.prepare("UPDATE assets SET cloud_state = 'cloud_only', original_path = ?, name = ? WHERE id = ? AND original_path LIKE ?")
+            .run(cloudPath(this.conn.id, p.fileId), p.name, assetId, `${cloudPath(this.conn.id, '')}%`)
         }
         this.progress.matched++
       }

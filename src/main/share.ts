@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { basename, extname, join } from 'node:path'
 import { getDb } from './db'
 import { runExport, type ExportOptions } from './exporter'
-import { getRenderRow } from './render'
+import { getRenderRow, localFile } from './render'
 import { getSettings, setSettings } from './settings'
 import { ffprobe } from './tools'
 
@@ -161,8 +161,9 @@ export async function prepareFiles(ids: number[], onProgress?: (p: number) => vo
     const r = getRenderRow(id)
     if (!r) continue
     const row = getDb().prepare('SELECT name FROM assets WHERE id = ?').get(id) as { name: string }
-    const current = r.user_render ?? r.edited_path ?? r.original_path
-    const live = r.user_live_render ?? r.live_edited_path ?? r.live_path
+    const current = await localFile(r.user_render ?? r.edited_path ?? r.original_path, id)
+    const liveSrc = r.user_live_render ?? r.live_edited_path ?? r.live_path
+    const live = liveSrc && (s.shareIncludeLive && r.kind === 'photo') ? await localFile(liveSrc, id) : liveSrc
     if (s.shareFormat === 'original') {
       // In-app renders have internal names; give them the photo's name.
       if (r.user_render) {

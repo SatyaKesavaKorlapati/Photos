@@ -3,7 +3,7 @@ import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { getDb } from './db'
-import { editBasePath, getRenderRow, invalidateCache } from './render'
+import { editBasePath, getRenderRow, invalidateCache, localFile } from './render'
 import { spawn } from 'node:child_process'
 import { FFMPEG, ffmpeg, ffprobe, type ProbeStream } from './tools'
 import { ffmpegFilters, isIdentity, type EditRecipe } from '../shared/edits'
@@ -109,7 +109,8 @@ export async function saveEdit(
       .withIccProfile('p3')
       .jpeg({ quality: 95, chromaSubsampling: '4:4:4' })
       .toFile(still)
-    const live = r.live_edited_path ?? r.live_path
+    const liveSrc = r.live_edited_path ?? r.live_path
+    const live = liveSrc ? await localFile(liveSrc, id).catch(() => null) : null
     if (live) {
       motion = join(rendersDir, `${id}-${at}-live.mp4`)
       await renderMovie(live, motion, recipe, { trim: false, onProgress: (p) => onProgress(0.5 + p / 2) }).catch(() => {
@@ -118,7 +119,7 @@ export async function saveEdit(
     }
   } else {
     still = join(rendersDir, `${id}-${at}.mp4`)
-    await renderMovie(editBasePath(r), still, recipe, { trim: true, onProgress })
+    await renderMovie(await localFile(editBasePath(r), id), still, recipe, { trim: true, onProgress })
   }
   await dropRenders(id)
   getDb()

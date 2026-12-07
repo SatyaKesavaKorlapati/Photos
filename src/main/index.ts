@@ -10,7 +10,7 @@ import {
   addToAlbum, assetDetail, createAlbum, deleteAlbum, listAlbums, listAssets, listFolders, listImports, moveAlbum, purgeAssets,
   removeFromAlbum, renameAlbum, setText, sidebarCounts, suggest, updateAssets
 } from './queries'
-import { backgroundProgress, cachePath, displayPath, ensureFull, ensurePreview, getRenderRow, onThumbnailDone, runBackgroundThumbs, setCacheRoot } from './render'
+import { backgroundProgress, cachePath, displayPath, ensureFull, ensurePreview, getRenderRow, localFile, onThumbnailDone, runBackgroundThumbs, setCacheRoot } from './render'
 import { getSettings, loadSettings, resetSettings, setSettings, type Settings } from './settings'
 import { getEdit, revertEdit, saveEdit, setRendersDir } from './editRender'
 import { runExport, type ExportOptions } from './exporter'
@@ -22,6 +22,9 @@ import { ensureDepth } from './depth'
 import { registerCloudIpc } from './ipc/cloud'
 import { initCloud, setCloudHooks, shutdownCloud, startPolling } from './cloud/service'
 import { CLOUD } from '../shared/cloudContract'
+import { isCloudPath } from './cloud/paths'
+import { cachedCopy } from './services/downloader'
+import { openCloudFile } from './cloud/service'
 
 app.setName('Photos')
 if (process.platform === 'win32') app.setAppUserModelId('com.satyakesava.photos')
@@ -264,7 +267,8 @@ async function exportAssets(ids: number[], dir: string, mode: 'original' | 'curr
       mode === 'original'
         ? [r.original_path, r.edited_path, r.live_path, r.live_edited_path, r.aae_path, ...JSON.parse(r.sidecars || '[]')].filter(Boolean)
         : [r.edited_path ?? r.original_path, r.live_edited_path ?? r.live_path].filter(Boolean)
-    for (const src of list) {
+    for (const path of list) {
+      const src = await localFile(path, id)
       const dest = await uniqueDest(dir, basename(src))
       await copyFile(src, dest)
       const [a, b] = await Promise.all([stat(src), stat(dest)])
@@ -295,8 +299,8 @@ function registerIpc(): void {
     libraryChanged()
     return true
   })
-  ipcMain.handle('asset:show', (_e, path: string) => shell.showItemInFolder(path))
-  ipcMain.handle('asset:open', (_e, path: string) => shell.openPath(path))
+  ipcMain.handle('asset:show', (_e, path: string) => (isCloudPath(path) ? openCloudFile(path) : shell.showItemInFolder(path)))
+  ipcMain.handle('asset:open', (_e, path: string) => (isCloudPath(path) ? openCloudFile(path) : shell.openPath(path)))
   ipcMain.handle('asset:copy', async (_e, id: number) => {
     const p = await ensurePreview(id)
     const png = nativeImage.createFromPath(p).toPNG()
@@ -354,7 +358,9 @@ function registerIpc(): void {
   })
   // Drags the version shown in the library; Electron offers copy/link only, so a drop never moves the file.
   ipcMain.on('drag:start', (e, ids: number[]) => {
-    const files = ids.map((id) => getRenderRow(id)).filter((r): r is NonNullable<typeof r> => !!r).map((r) => displayPath(r))
+    const files = ids.map((id) => getRenderRow(id)).filter((r): r is NonNullable<typeof r> => !!r)
+      .map((r) => (isCloudPath(displayPath(r)) ? cachedCopy(displayPath(r)) : displayPath(r)))
+      .filter((p): p is string => !!p)
     if (!files.length) return
     const thumb = cachePath('thumbs', ids[0])
     let icon = existsSync(thumb) ? nativeImage.createFromPath(thumb) : nativeImage.createEmpty()
@@ -365,10 +371,14 @@ function registerIpc(): void {
   ipcMain.handle('cache:size', () => dirSize(join(libraryDir, 'Cache')))
   ipcMain.handle('cache:clear', async (_e, what: 'previews' | 'all') => {
     const root = join(libraryDir, 'Cache')
-    const kinds = what === 'all' ? ['previews', 'full', 'video', 'live', 'thumbs'] : ['previews', 'full', 'video', 'live']
-    for (const k of kinds) await rm(join(root, k), { recursive: true, force: true }).catch(() => undefined)
+    for (const k of ['previews', 'full', 'video', 'live']) await rm(join(root, k), { recursive: true, force: true }).catch(() => undefined)
     if (what === 'all') {
-      getDb().exec('UPDATE assets SET thumb_done = 0')
+      // Thumbnails of items without a local original are catalog data that only the cloud can rebuild; they stay.
+      const local = getDb().prepare('SELECT id FROM assets WHERE local_present = 1').all() as { id: number }[]
+      for (let i = 0; i < local.length; i += 200) {
+        await Promise.all(local.slice(i, i + 200).map((r) => rm(cachePath('thumbs', r.id), { force: true }).catch(() => undefined)))
+      }
+      getDb().exec('UPDATE assets SET thumb_done = 0 WHERE local_present = 1')
       kickThumbs()
     }
     libraryChanged()
