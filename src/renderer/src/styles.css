@@ -1356,3 +1356,8 @@ html[data-motion='reduced'] .lens, html[data-motion='reduced'] .switch .knob::af
 .stage .cloud-download .bar { width: 140px; height: 4px; border-radius: 2px; background: rgba(127, 127, 127, 0.3); overflow: hidden; }
 .stage .cloud-download .bar i { display: block; height: 100%; background: var(--accent); transition: width 0.2s linear; }
 .stage .cloud-fail button { padding: 4px 12px; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 600; }
+.cloud-meter { position: relative; }
+.cloud-meter > i { position: absolute; left: 0; top: 0; height: 100%; background: repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.45) 0 3px, transparent 3px 6px); pointer-events: none; }
+.cache-cap { display: flex; align-items: center; gap: 10px; width: 220px; }
+.cache-cap > :first-child { flex: 1; }
+.cache-cap span { min-width: 52px; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-2); font-size: 12px; }

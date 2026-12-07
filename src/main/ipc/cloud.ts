@@ -45,4 +45,10 @@ export function registerCloudIpc(hooks: CloudIpcHooks): void {
   handle(CLOUD.prefetchThumbs, (p: { assetIds: number[] }) => { prefetchThumbs(p.assetIds ?? []) })
   handle(CLOUD.getQuotaState, () => svc.getGovernor().state())
   handle(CLOUD.summary, () => cloudSummary(net.isOnline()))
+  handle(CLOUD.getCacheStats, () => svc.getCache().stats())
+  handle(CLOUD.setCacheCap, (p: { bytes: number }) => svc.setCacheCap(Number(p.bytes)))
+  handle(CLOUD.clearCache, async () => {
+    await svc.getCache().clear()
+    return svc.getCache().stats()
+  })
 }

@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { api } from '../api'
 import {
   CLOUD,
-  type AssetCloudStatus, type CacheStats, type CacheVariant, type CatalogDirection, type CloudConnection, type CloudErrorCode, type CloudEvent,
+  type AssetCloudStatus, type CacheStats, type CatalogDirection, type CloudConnection, type CloudErrorCode, type CloudEvent,
   type CloudSummary, type DriveFolder, type IndexProgress, type OffloadPlan, type OffloadPreset, type OffloadResult, type OperationView,
   type PendingConnection, type QuotaState
 } from '../../../shared/cloudContract'
@@ -43,8 +43,8 @@ export const cloud = {
   getOffloadCandidates: (preset: OffloadPreset, targetBytes?: number, assetIds?: number[]) => call<OffloadPlan>(CLOUD.getOffloadCandidates, { preset, targetBytes, assetIds }),
   freeUpLocalSpace: (assetIds: number[], confirmToken: string) => call<OffloadResult>(CLOUD.freeUpLocalSpace, { assetIds, confirmToken }),
   getCacheStats: () => call<CacheStats>(CLOUD.getCacheStats),
-  setCacheCap: (bytes: number) => call<void>(CLOUD.setCacheCap, { bytes }),
-  clearCache: (variants: CacheVariant[]) => call<{ freedBytes: number }>(CLOUD.clearCache, { variants }),
+  setCacheCap: (bytes: number) => call<CacheStats>(CLOUD.setCacheCap, { bytes }),
+  clearCache: () => call<CacheStats>(CLOUD.clearCache),
   syncCatalog: (connectionId: number, direction: CatalogDirection) => call<{ jobId: string }>(CLOUD.syncCatalog, { connectionId, direction }),
   getQuotaState: () => call<QuotaState>(CLOUD.getQuotaState),
   retryOperation: (operationId: number) => call<void>(CLOUD.retryOperation, { operationId }),

@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { AlertTriangle, Cloud, Loader2, Plus, RefreshCw, X } from 'lucide-react'
 import { confirmSheet, setState, toast } from '../../store'
-import { Switch } from '../Controls'
+import { Slider, Switch } from '../Controls'
 import { cloud, CloudUiError, refreshCloud, useCloud } from '../../cloud/client'
-import type { CloudConnection, QuotaState } from '../../../../shared/cloudContract'
+import { formatBytes } from '../../util'
+import type { CacheStats, CloudConnection, QuotaState } from '../../../../shared/cloudContract'
 
 const close = (): void => setState({ sheet: null })
 
@@ -29,6 +30,66 @@ function QuotaMeter({ q }: { q: QuotaState }) {
         <div className="cloud-meter"><div style={{ width: `${pct}%` }} className={q.blocked ? 'bad' : q.conserveMode ? 'warn' : ''} /></div>
       </div>
     </div>
+  )
+}
+
+const CAP_STEPS_GB = [2, 4, 6, 8, 12, 16, 24, 32, 40, 50]
+const GB = 2 ** 30
+
+function CacheSection() {
+  const [stats, setStats] = useState<CacheStats | null>(null)
+  const [step, setStep] = useState(3)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    cloud.getCacheStats().then((s) => {
+      setStats(s)
+      const i = CAP_STEPS_GB.findIndex((g) => g * GB >= s.capBytes)
+      setStep(i < 0 ? CAP_STEPS_GB.length - 1 : i)
+    }).catch(() => undefined)
+  }, [])
+  if (!stats) return null
+  const cap = CAP_STEPS_GB[step] * GB
+  const pct = Math.min(100, (stats.usedBytes / Math.max(cap, 1)) * 100)
+  const pinnedPct = Math.min(100, (stats.pinnedBytes / Math.max(cap, 1)) * 100)
+  return (
+    <>
+      <div className="row">
+        <div className="rl">
+          Downloaded originals
+          <small>
+            {formatBytes(stats.usedBytes)} of {formatBytes(cap)}
+            {stats.pinnedBytes > 0 && ` · ${formatBytes(stats.pinnedBytes)} kept offline`}
+            {` · thumbnails ${formatBytes(stats.thumbsBytes)} (not counted)`}
+          </small>
+          <div className="cloud-meter"><div style={{ width: `${pct}%` }} className={stats.overPinned ? 'bad' : ''} /><i style={{ width: `${pinnedPct}%` }} /></div>
+          {stats.overPinned && <small className="cloud-warn"><AlertTriangle size={11} /> Items kept offline need more space than the cache allows. Raise the limit or release some.</small>}
+        </div>
+      </div>
+      <div className="row">
+        <div className="rl">Cache size<small>The least recently viewed originals are removed first. Items kept offline stay.</small></div>
+        <div className="cache-cap">
+          <Slider value={step} min={0} max={CAP_STEPS_GB.length - 1} step={1} onChange={(v) => setStep(Math.round(v))}
+            onCommit={(v) => cloud.setCacheCap(CAP_STEPS_GB[Math.round(v)] * GB).then(setStats).catch((e: CloudUiError) => toast(e.message))} />
+          <span>{CAP_STEPS_GB[step]} GB</span>
+        </div>
+      </div>
+      <div className="row">
+        <div className="rl">Clear downloaded originals<small>They download again when you open them. Thumbnails and items kept offline stay.</small></div>
+        <button className="btn" disabled={busy || stats.usedBytes === stats.pinnedBytes} onClick={async () => {
+          setBusy(true)
+          const before = stats.usedBytes
+          try {
+            const s = await cloud.clearCache()
+            setStats(s)
+            toast(`Freed ${formatBytes(before - s.usedBytes)}`)
+          } catch (e) {
+            toast((e as CloudUiError).message)
+          } finally {
+            setBusy(false)
+          }
+        }}>Clear</button>
+      </div>
+    </>
   )
 }
 
@@ -135,6 +196,13 @@ export function CloudSettings() {
             <>
               <div className="group-title">Usage</div>
               <div className="group-box"><QuotaMeter q={q} /></div>
+            </>
+          )}
+
+          {connections.length > 0 && (
+            <>
+              <div className="group-title">Storage on This Computer</div>
+              <div className="group-box"><CacheSection /></div>
             </>
           )}
 

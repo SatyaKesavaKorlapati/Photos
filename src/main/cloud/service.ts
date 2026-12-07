@@ -13,11 +13,12 @@ import type { AccountInfo, CloudProvider } from './provider'
 import { Indexer } from '../services/indexer'
 import { hydrateThumb, initThumbnails, rememberLinks, warmThumbs } from '../services/thumbnails'
 import { cachePath, getCacheRoot, setCloudRenderHooks } from '../render'
-import { cachedCopy, initDownloader, materialize, type DownloaderDeps } from '../services/downloader'
+import { cachedCopy, initDownloader, materialize } from '../services/downloader'
+import { CacheManager } from '../services/cacheManager'
 import { serveCloudRange } from '../services/rangeProxy'
 import { sourcesForFile } from './sources'
 import { parseCloudPath } from './paths'
-import type { CloudConnection, CloudEvent, DriveFolder, IndexProgress, PendingConnection } from '../../shared/cloudContract'
+import type { CacheStats, CloudConnection, CloudEvent, DriveFolder, IndexProgress, PendingConnection } from '../../shared/cloudContract'
 
 let emitFn: (ev: CloudEvent) => void = () => undefined
 let governor: QuotaGovernor | null = null
@@ -31,15 +32,31 @@ export function initCloud(emit: (ev: CloudEvent) => void): void {
   emitFn = emit
   getGovernor()
   initThumbnails({ provider: providerFor, thumbPath: (id) => cachePath('thumbs', id), conserve: () => getGovernor().state().conserveMode })
-  initDownloader({ provider: providerFor, cacheRoot: getCacheRoot, emit: emitCloud, ...downloaderHooks })
+  const cache = getCache()
+  initDownloader({
+    provider: providerFor,
+    cacheRoot: getCacheRoot,
+    emit: emitCloud,
+    onCached: (f) => cache.record(f),
+    onHit: (id, variant) => cache.touch(id, variant),
+    reserve: (bytes) => cache.reserve(bytes)
+  })
   setCloudRenderHooks({ thumb: hydrateThumb, materialize: (path, id) => materialize(path, id) })
+  setTimeout(() => void cache.reconcile().catch(() => undefined), 10_000).unref()
 }
 
-let downloaderHooks: Partial<Pick<DownloaderDeps, 'onCached' | 'onHit' | 'reserve'>> = {}
-/** The cache manager plugs in here to account for, touch and make room for downloaded originals. */
-export function setDownloaderHooks(h: typeof downloaderHooks): void {
-  downloaderHooks = h
-  initDownloader({ provider: providerFor, cacheRoot: getCacheRoot, emit: emitCloud, ...h })
+let cache: CacheManager | null = null
+export function getCache(): CacheManager {
+  cache ??= new CacheManager({ root: getCacheRoot, cap: () => getSettings().cloud.cacheCapBytes })
+  return cache
+}
+
+const CACHE_CAP_RANGE = [2 * 2 ** 30, 50 * 2 ** 30]
+export async function setCacheCap(bytes: number): Promise<CacheStats> {
+  const cap = Math.min(CACHE_CAP_RANGE[1], Math.max(CACHE_CAP_RANGE[0], Math.round(bytes) || CACHE_CAP_RANGE[0]))
+  setCloudSettings({ cacheCapBytes: cap })
+  await getCache().setCap(cap)
+  return getCache().stats()
 }
 
 /** Streams a cloud video: a cached copy when there is one, else an HTTP range proxy to Drive. */
@@ -291,6 +308,7 @@ export async function shutdownCloud(): Promise<void> {
   if (pollTimer) clearInterval(pollTimer)
   for (const r of running.values()) r.abort.abort()
   governor?.flush()
+  cache?.flush()
   for (const id of pending.keys()) await tokenStore().remove(id).catch(() => undefined)
   pending.clear()
 }
