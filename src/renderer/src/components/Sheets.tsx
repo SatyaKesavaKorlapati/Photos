@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { FolderInput, ImagePlus, CheckCircle2, AlertTriangle, Trash2, ChevronDown, X } from 'lucide-react'
+import { FolderInput, ImagePlus, CheckCircle2, AlertTriangle, Trash2, ChevronDown, ChevronLeft, Search, X, Sun, Images, Play, Share2, Cloud, HardDrive } from 'lucide-react'
 import { api, mod } from '../api'
-import { navigate, refreshAll, setState, toast, updateSettings, useStore, type Sheet } from '../store'
+import { clearSettingsMemory, navigate, refreshAll, rememberSettings, setState, settingsMemory, toast, updateSettings, useStore, type SettingsPage, type Sheet } from '../store'
 import { openMenu } from './Menu'
 import type { ExportOptions, ExportProgress, ImportProgress, PhotoFormat, VideoFormat } from '../types'
 import { formatBytes } from '../util'
@@ -148,20 +148,44 @@ function ImportSheet({ sheet }: { sheet: Extract<Sheet, { kind: 'import' }> }) {
   )
 }
 
+const SETTINGS_PAGES: { id: SettingsPage; label: string; icon: React.ReactNode }[] = [
+  { id: 'appearance', label: 'Appearance', icon: <Sun size={15} /> },
+  { id: 'library', label: 'Library', icon: <Images size={15} /> },
+  { id: 'playback', label: 'Playback', icon: <Play size={15} /> },
+  { id: 'sharing', label: 'Sharing', icon: <Share2 size={15} /> },
+  { id: 'drive', label: 'Google Drive', icon: <Cloud size={15} /> },
+  { id: 'storage', label: 'Storage', icon: <HardDrive size={15} /> }
+]
+
+function closeSettings(): void {
+  clearSettingsMemory()
+  close()
+}
+
 function SettingsSheet() {
+  const sheet = useStore((st) => st.sheet)
   const s = useStore((st) => st.settings)
   const [info, setInfo] = useState<{ libraryDir: string; version: string } | null>(null)
   const [cache, setCache] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
-  const [q, setQ] = useState('')
+  const [noHits, setNoHits] = useState(false)
+  const remembered = settingsMemory()
+  const [q, setQ] = useState(remembered?.q ?? '')
+  const [page, setPage] = useState<SettingsPage>(
+    sheet?.kind === 'settings' ? sheet.page ?? remembered?.page ?? 'appearance' : remembered?.page ?? 'appearance'
+  )
   useEffect(() => {
     api.info().then(setInfo)
     api.cacheSize().then(setCache)
   }, [])
   useEffect(() => {
-    const root = document.querySelector('.sheet')
+    rememberSettings(page, q)
+  }, [page, q])
+  useEffect(() => {
+    const root = document.querySelector('.settings-sheet')
     if (!root) return
     const needle = q.trim().toLowerCase()
+    let hits = !needle
     root.querySelectorAll('.group-title').forEach((t) => {
       const box = t.nextElementSibling as HTMLElement | null
       if (!box?.classList.contains('group-box')) return
@@ -174,8 +198,10 @@ function SettingsSheet() {
       })
       ;(t as HTMLElement).hidden = !any
       box.hidden = !any
+      if (any) hits = true
     })
-  }, [q, s, cache, info])
+    setNoHits(!!needle && !hits)
+  }, [q, s, cache, info, page])
   const clear = async (what: 'previews' | 'all') => {
     setBusy(true)
     setCache(await api.clearCache(what))
@@ -190,24 +216,39 @@ function SettingsSheet() {
     </div>
   )
   return (
-    <Backdrop>
+    <Backdrop onClose={closeSettings}>
       <div className="sheet settings-sheet">
         <div className="sheet-head">
           <div>
             <h2>Settings</h2>
             <p className="lead">Photos {info?.version ?? ''}</p>
           </div>
-          <button type="button" className="sheet-close" title="Close" onClick={close}><X size={15} /></button>
+          <button type="button" className="sheet-close" title="Close" onClick={closeSettings}><X size={15} /></button>
         </div>
+        <label className="settings-search-wrap">
+          <Search size={15} />
+          <input
+            className="settings-search"
+            placeholder="Search settings"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            autoFocus
+          />
+        </label>
+        <div className="settings-layout">
+        {!q && (
+          <nav className="settings-nav">
+            {SETTINGS_PAGES.map((p) => (
+              <button key={p.id} type="button" className={page === p.id ? 'on' : ''} onClick={() => setPage(p.id)}>
+                {p.icon}
+                {p.label}
+              </button>
+            ))}
+          </nav>
+        )}
         <div className="settings-scroll">
-        <input
-          className="text-input settings-search"
-          placeholder="Search settings"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          autoFocus
-        />
 
+        {(!!q || page === 'appearance') && <>
         <div className="group-title">Appearance</div>
         <div className="group-box">
           <div className="row">
@@ -228,8 +269,11 @@ function SettingsSheet() {
             <div className="rl">Liquid Glass · Sidebar & Settings<small>The sidebar and this settings sheet, separate from the rest of the chrome.</small></div>
             <Slider className="settings-slider" min={0} max={1} value={s.glassPanels ?? 0.68} reset={0.68} disabled={s.reduceTransparency} onChange={(v) => updateSettings({ glassPanels: v })} />
           </div>
+          <Row label="Reduce Motion" sub="Fades instead of zooms, springs and glass lenses." k="reduceMotion" />
         </div>
+        </>}
 
+        {(!!q || page === 'library') && <>
         <div className="group-title">Library</div>
         <div className="group-box">
           <Row label="Square Thumbnails" sub="Off shows the full aspect ratio of each photo." k="squareThumbs" />
@@ -243,7 +287,13 @@ function SettingsSheet() {
           <Row label="Lock Hidden Album" sub={`Requires ${api.platform === 'darwin' ? 'Touch ID' : 'Windows Hello'} to view hidden items. Locks again when you leave.`} k="hiddenLocked" />
           <Row label="Confirm Before Deleting" sub="Asks before moving items to Recently Deleted." k="confirmDelete" />
         </div>
+        <div className="group-title">Importing</div>
+        <div className="group-box">
+          <Row label="Copy items to the Photos library" sub="When off, photos are referenced where they are and never modified." k="copyOnImport" />
+        </div>
+        </>}
 
+        {(!!q || page === 'playback') && <>
         <div className="group-title">Playback</div>
         <div className="group-box">
           <Row label="Autoplay Live Photos" sub="Play the motion when you hover in the grid or open a Live Photo." k="autoplayLive" />
@@ -263,7 +313,9 @@ function SettingsSheet() {
             <Slider className="settings-slider" min={2} max={10} step={1} value={s.slideshowSeconds} reset={3} onChange={(v) => updateSettings({ slideshowSeconds: v })} />
           </div>
         </div>
+        </>}
 
+        {(!!q || page === 'sharing') && <>
         <div className="group-title">Sharing</div>
         <div className="group-box">
           <div className="row">
@@ -286,26 +338,18 @@ function SettingsSheet() {
           <Row label="Include Live Photo Motion" sub="Sends the motion clip alongside the still." k="shareIncludeLive" />
           <div className="row">
             <div className="rl">Share Connections<small>Blip, WhatsApp, the Windows share sheet, and apps or folders you add.</small></div>
-            <button className="btn" onClick={() => setState({ sheet: { kind: 'connections' } })}>Edit…</button>
+            <button className="btn" onClick={() => { rememberSettings(page, q); setState({ sheet: { kind: 'connections', fromSettings: true } }) }}>Edit…</button>
           </div>
         </div>
+        </>}
 
-        <div className="group-title">Cloud Library</div>
-        <div className="group-box">
-          <div className="row">
-            <div className="rl">Google Drive<small>Browse photos stored in Drive without downloading them, keep favourites offline, and free up space on this computer.</small></div>
-            <button className="btn" onClick={() => setState({ sheet: { kind: 'cloud' } })}>Manage…</button>
-          </div>
-        </div>
+        {(!!q || page === 'drive') && (
+          <CloudSettings embedded home={{ kind: 'settings', page: 'drive' }} />
+        )}
 
-        <div className="group-title">Importing</div>
+        {(!!q || page === 'storage') && <>
+        <div className="group-title">Thumbnails & Cache</div>
         <div className="group-box">
-          <Row label="Copy items to the Photos library" sub="When off, photos are referenced where they are and never modified." k="copyOnImport" />
-        </div>
-
-        <div className="group-title">Advanced</div>
-        <div className="group-box">
-          <Row label="Reduce Motion" sub="Fades instead of zooms, springs and glass lenses." k="reduceMotion" />
           <Row label="Build Thumbnails in the Background" sub="Prepares the whole library ahead of time so scrolling never waits." k="backgroundThumbs" />
           <div className="row">
             <div className="rl">Cache<small>{cache === null ? 'Measuring…' : `${formatBytes(cache)} of thumbnails, previews and converted video. Originals are never touched.`}</small></div>
@@ -329,10 +373,13 @@ function SettingsSheet() {
             <button className="btn" onClick={() => info && api.openPath(info.libraryDir)}>Open</button>
           </div>
         </div>
-        <div className="actions">
-          <button className="btn" style={{ marginRight: 'auto' }} onClick={() => setState({ sheet: { kind: 'shortcuts' } })}>Keyboard Shortcuts…</button>
-          <button className="btn primary" onClick={close}>Done</button>
+        </>}
+        {noHits && <p className="settings-empty">No settings match “{q.trim()}”.</p>}
         </div>
+        </div>
+        <div className="actions settings-actions">
+          <button className="btn" style={{ marginRight: 'auto' }} onClick={() => { rememberSettings(page, q); setState({ sheet: { kind: 'shortcuts', fromSettings: true } }) }}>Keyboard Shortcuts…</button>
+          <button className="btn primary" onClick={closeSettings}>Done</button>
         </div>
       </div>
     </Backdrop>
@@ -605,18 +652,48 @@ const SHORTCUTS: [string, [string, string][]][] = [
   ['Export', [[`${mod}Shift+E`, 'Export'], [`${mod}Alt+Shift+E`, 'Export unmodified original']]]
 ]
 
-function ShortcutsSheet() {
+function ShortcutsSheet({ fromSettings }: { fromSettings: boolean }) {
+  const [q, setQ] = useState('')
+  const back = () => {
+    const mem = settingsMemory()
+    if (fromSettings) setState({ sheet: { kind: 'settings', page: mem?.page ?? 'appearance' } })
+    else close()
+  }
+  const needle = q.trim().toLowerCase()
+  const groups = SHORTCUTS.map(([title, rows]) => [
+    title,
+    rows.filter(([k, v]) => !needle || `${title} ${k} ${v}`.toLowerCase().includes(needle))
+  ] as [string, [string, string][]]).filter(([, rows]) => rows.length > 0)
   return (
-    <Backdrop>
-      <div className="sheet" style={{ width: 720 }}>
-        <h2>Keyboard Shortcuts</h2>
+    <Backdrop onClose={back}>
+      <div className="sheet shortcuts-sheet">
+        <div className="sheet-head balanced">
+          {fromSettings ? (
+            <button type="button" className="sheet-back" onClick={back}><ChevronLeft size={16} /> Settings</button>
+          ) : <span />}
+          <h2>Keyboard Shortcuts</h2>
+          <span className="sheet-head-end">
+            <button type="button" className="btn primary" onClick={fromSettings ? closeSettings : close}>Done</button>
+            <button type="button" className="sheet-close" title="Close" onClick={fromSettings ? closeSettings : close}><X size={15} /></button>
+          </span>
+        </div>
+        <label className="settings-search-wrap">
+          <Search size={15} />
+          <input
+            className="settings-search"
+            placeholder="Search shortcuts"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            autoFocus
+          />
+        </label>
         <div className="shortcut-cols">
-          {SHORTCUTS.map(([title, rows]) => (
+          {groups.map(([title, rows]) => (
             <div key={title}>
               <div className="group-title">{title}</div>
               <div className="group-box">
                 {rows.map(([k, v]) => (
-                  <div className="row" key={k} style={{ minHeight: 34, padding: '7px 12px' }}>
+                  <div className="row" key={k}>
                     <div className="rl">{v}</div>
                     <kbd>{k}</kbd>
                   </div>
@@ -625,7 +702,7 @@ function ShortcutsSheet() {
             </div>
           ))}
         </div>
-        <div className="actions"><button className="btn primary" onClick={close}>Done</button></div>
+        {groups.length === 0 && <p className="settings-empty">No shortcuts match “{q.trim()}”.</p>}
       </div>
     </Backdrop>
   )
@@ -638,8 +715,8 @@ export function SheetLayer() {
   if (sheet.kind === 'settings') return <SettingsSheet />
   if (sheet.kind === 'confirm') return <ConfirmSheet sheet={sheet} />
   if (sheet.kind === 'export') return <ExportSheet sheet={sheet} />
-  if (sheet.kind === 'shortcuts') return <ShortcutsSheet />
-  if (sheet.kind === 'connections') return <ConnectionsSheet />
+  if (sheet.kind === 'shortcuts') return <ShortcutsSheet fromSettings={!!sheet.fromSettings} />
+  if (sheet.kind === 'connections') return <ConnectionsSheet fromSettings={!!sheet.fromSettings} />
   if (sheet.kind === 'cloud') return <CloudSettings />
   if (sheet.kind === 'cloud-connect') return <ConnectDriveDialog />
   if (sheet.kind === 'offload') return <OffloadWizard assetIds={sheet.assetIds} />

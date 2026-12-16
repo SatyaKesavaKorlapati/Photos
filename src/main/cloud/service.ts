@@ -223,14 +223,7 @@ export async function openCloudFile(path: string): Promise<void> {
 }
 
 export function getGovernor(): QuotaGovernor {
-  governor ??= new QuotaGovernor(
-    {
-      ceiling: () => getSettings().cloud.quotaDailyCeiling,
-      load: () => ({ used: getSettings().cloud.quotaUsed, day: getSettings().cloud.quotaDay }),
-      save: (used, day) => setCloudSettings({ quotaUsed: used, quotaDay: day })
-    },
-    { onChange: (state) => emitCloud({ type: 'quota-warning', state }) }
-  )
+  governor ??= new QuotaGovernor({ onChange: (state) => emitCloud({ type: 'quota-warning', state }) })
   return governor
 }
 
@@ -307,6 +300,28 @@ export async function connect(opts: { catalog?: boolean; reconnectId?: number } 
   return { pendingId, accountEmail: account.email, displayName: account.displayName }
 }
 
+/** Another folder on an account that is already signed in. Reuses that account's token; no second browser login. */
+export async function addFolder(connectionId: number): Promise<PendingConnection> {
+  const row = connectionRow(connectionId)
+  if (!row) throw new CloudError('E_NOT_FOUND', 'Unknown cloud connection')
+  if (row.status === 'reauth_required') throw new CloudError('E_REAUTH_REQUIRED', 'Reconnect this account before adding a folder.')
+  const t = await tokenStore().load(connectionId)
+  if (!t) throw new CloudError('E_REAUTH_REQUIRED', 'Reconnect this account before adding a folder.')
+  const pendingId = `pending-${randomUUID()}`
+  await tokenStore().save(pendingId, t)
+  const auth = new GoogleAuth(pendingId, tokenStore(), oauthClient(), () => undefined)
+  const provider = new GoogleDriveProvider(0, auth, getGovernor())
+  let account: AccountInfo
+  try {
+    account = await provider.getAccount()
+  } catch (e) {
+    await tokenStore().remove(pendingId)
+    throw toCloudError(e)
+  }
+  pending.set(pendingId, { provider, auth, account, expires: Date.now() + 30 * 60_000 })
+  return { pendingId, accountEmail: account.email, displayName: account.displayName }
+}
+
 export async function pickFolder(target: { pendingId?: string; connectionId?: number }, parentId: string | null): Promise<DriveFolder[]> {
   const p = target.pendingId ? pending.get(target.pendingId)?.provider : target.connectionId ? providerFor(target.connectionId) : undefined
   if (!p) throw new CloudError('E_NOT_FOUND', 'Sign-in expired. Connect again.')
@@ -344,7 +359,16 @@ export const listConnections = (): CloudConnection[] => connectionRows().map(toC
 export async function removeConnection(id: number): Promise<number[]> {
   running.get(id)?.abort.abort()
   const t = await tokenStore().load(id).catch(() => null)
-  if (t) await revokeToken(t.refresh_token)
+  // A second folder on the same account keeps a copy of this refresh token. Revoking it would sign that folder out too.
+  let shared = false
+  if (t) {
+    for (const row of connectionRows()) {
+      if (row.id === id) continue
+      const other = await tokenStore().load(row.id).catch(() => null)
+      if (other?.refresh_token && other.refresh_token === t.refresh_token) { shared = true; break }
+    }
+  }
+  if (t && !shared) await revokeToken(t.refresh_token)
   await tokenStore().remove(id)
   providers.delete(id)
   return deleteConnection(id)
@@ -456,7 +480,6 @@ export function startPolling(): void {
 export async function shutdownCloud(): Promise<void> {
   if (pollTimer) clearInterval(pollTimer)
   for (const r of running.values()) r.abort.abort()
-  governor?.flush()
   cache?.flush()
   queue?.stop()
   for (const id of pending.keys()) await tokenStore().remove(id).catch(() => undefined)

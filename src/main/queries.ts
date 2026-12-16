@@ -1,6 +1,7 @@
 import { statSync } from 'node:fs'
 import { basename, extname } from 'node:path'
 import { getDb, tx } from './db'
+import { folderLabel, isDateFolder } from './util/captureTime'
 
 export interface GridAsset {
   id: number
@@ -141,10 +142,19 @@ export function listAssets(source: string): GridAsset[] {
       params = [Number(arg)]
       break
     case 'folder': where += ' AND dir = ?'; params = [arg]; break
-    case 'drive':
-      where += ' AND id IN (SELECT asset_id FROM cloud_asset_sources WHERE cloud_connection_id = ?)'
-      params = [Number(arg)]
+    case 'drive': {
+      const sep = arg.indexOf(':')
+      const id = Number(sep < 0 ? arg : arg.slice(0, sep))
+      const prefix = sep < 0 ? '' : arg.slice(sep + 1)
+      where += ` AND id IN (SELECT asset_id FROM cloud_asset_sources WHERE cloud_connection_id = ? AND role = 'primary'`
+      params = [id]
+      if (prefix) {
+        where += ` AND (remote_path = ? OR remote_path LIKE ?)`
+        params.push(prefix, `${prefix}/%`)
+      }
+      where += ')'
       break
+    }
     case 'import': where += ' AND import_id = ?'; params = [Number(arg)]; break
     case 'search': {
       const s = searchWhere(arg)
@@ -303,6 +313,65 @@ export function addToAlbum(albumId: number, ids: number[]): void {
 
 export function removeFromAlbum(albumId: number, ids: number[]): void {
   getDb().prepare(`DELETE FROM album_assets WHERE album_id = ? AND asset_id IN (${inList(ids)})`).run(albumId, ...ids)
+}
+
+export interface DriveGroup {
+  connectionId: number
+  /** Path relative to the connected Drive folder. */
+  path: string
+  name: string
+  label: string
+  count: number
+  children: DriveGroup[]
+}
+
+/** Folders Drive already sorted photos into, so the sidebar can open them under each account. */
+export function listDriveGroups(): DriveGroup[] {
+  const rows = getDb().prepare(`SELECT s.cloud_connection_id id, s.remote_path path
+    FROM cloud_asset_sources s JOIN assets a ON a.id = s.asset_id
+    WHERE s.role = 'primary' AND a.deleted_at IS NULL AND a.hidden = 0`).all() as { id: number; path: string }[]
+  interface Node { name: string; path: string; files: number; kids: Map<string, Node> }
+  const roots = new Map<number, Map<string, Node>>()
+  const ensure = (id: number, dir: string): Node | null => {
+    const parts = dir.split('/').filter(Boolean)
+    if (!parts.length) return null
+    let level: Map<string, Node> | undefined = roots.get(id)
+    if (!level) roots.set(id, (level = new Map()))
+    let node: Node | undefined
+    let path = ''
+    for (const name of parts) {
+      path = path ? `${path}/${name}` : name
+      const next: Node = level.get(name) ?? { name, path, files: 0, kids: new Map() }
+      level.set(name, next)
+      node = next
+      level = next.kids
+    }
+    return node ?? null
+  }
+  for (const r of rows) {
+    const parts = r.path.split('/').filter(Boolean)
+    if (parts.length < 2) continue
+    const node = ensure(r.id, parts.slice(0, -1).join('/'))
+    if (node) node.files++
+  }
+  const finish = (id: number, nodes: Map<string, Node>, parent?: string): DriveGroup[] => {
+    const names = [...nodes.keys()]
+    const list = [...nodes.values()].map((n) => {
+      const label = /^\d+$/.test(n.name) && parent ? `${parent} · ${n.name}` : folderLabel(n.name, names)
+      const children = finish(id, n.kids, label)
+      const count = n.files + children.reduce((s, c) => s + c.count, 0)
+      return { connectionId: id, path: n.path, name: n.name, label, count, children }
+    })
+    list.sort((a, b) => {
+      const ad = isDateFolder(a.name)
+      const bd = isDateFolder(b.name)
+      if (ad !== bd) return ad ? 1 : -1
+      if (ad && bd) return b.name.localeCompare(a.name)
+      return a.name.localeCompare(b.name, undefined, { numeric: true })
+    })
+    return list.filter((g) => g.count > 0)
+  }
+  return [...roots.entries()].flatMap(([id, nodes]) => finish(id, nodes))
 }
 
 export function listFolders(): { dir: string; name: string; count: number; coverId: number; bytes: number }[] {

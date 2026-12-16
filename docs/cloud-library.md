@@ -14,9 +14,7 @@ All cloud I/O runs in the main process. The renderer talks to it only through th
 2. Save the downloaded client file as `google-oauth-client.json` in the app's user-data folder
    (`%APPDATA%\Photos` on Windows), or point the `PHOTOS_GOOGLE_CLIENT` environment variable at it. The file is never
    read from, or written to, the repository.
-3. Optional: set `cloud.quotaDailyCeiling` in `settings.json` to your project's "Queries per day" value. The default
-   is 3,000 and the app never goes above it on its own.
-4. Open **Settings → Cloud**, choose **Connect Google Drive**, sign in, and pick the folder that holds your photos.
+3. Open **Settings → Cloud**, choose **Connect Google Drive**, sign in, and pick the folder that holds your photos.
 
 Scopes: `drive.readonly`, plus `drive.file` only when the portable catalog is enabled. The broad `drive` scope is
 never requested.
@@ -136,8 +134,9 @@ the recipe travels.
   full restore within a handful of API calls instead of thousands.
 - **Re-import of an offloaded file.** Importing a folder that contains a file which was offloaded earlier ignores it
   rather than re-linking it. Use Keep Offline or Download Original to bring an item back.
-- **Thumbnail requests** use pre-signed links, so they pass through `QuotaGovernor.pace()` (the burst limit) but do
-  not count against the daily API budget.
+- **Quota.** Drive's published limit is 325,000 quota units per minute per user and 1,000,000 per minute per
+  project (a list costs 100, a download 200, a write 50, a read 5). There is no daily or hourly request cap.
+  Uploads are limited to 750 GB a day and 5 TB per file. Thumbnail links use `pace()` and are not API units.
 
 ## Tests
 

@@ -13,6 +13,7 @@ const api = {
   list: (source: string) => invoke('library:list', source),
   counts: () => invoke('library:counts'),
   folders: () => invoke('library:folders'),
+  driveGroups: () => invoke('library:driveGroups'),
   imports: () => invoke('library:imports'),
   suggest: (q: string) => invoke('library:suggest', q),
   detail: (id: number) => invoke('asset:detail', id),

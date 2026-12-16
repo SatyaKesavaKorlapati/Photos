@@ -6,7 +6,7 @@ import {
 import { api } from '../api'
 import { addToAlbum, albumMenu, draggedIds, promptNewAlbum } from '../actions'
 import { getState, navigate, refreshAll, setState, useStore } from '../store'
-import type { Album } from '../types'
+import type { Album, DriveGroup } from '../types'
 import { Spinner } from './Controls'
 import {
   BounceIcon, BurstIcon, CinematicIcon, LiveIcon, LongExposureIcon, LoopIcon, PanoramaIcon, PortraitIcon, RawIcon, SidebarIcon, SlomoIcon
@@ -211,11 +211,99 @@ function StatusFooter() {
 
 const driveName = (path: string, email: string): string => path.split('/').filter(Boolean).pop() || email
 
+/** Survives the sidebar redrawing while Drive is indexing, so an open folder stays open. */
+const driveOpen = new Set<string>()
+
+function DriveNode({ group, depth }: { group: DriveGroup; depth: number }) {
+  const openKey = `${group.connectionId}:${group.path}`
+  const [open, setOpen] = useState(() => driveOpen.has(openKey))
+  const nested = group.children.length > 0
+  const src = `drive:${group.connectionId}:${group.path}`
+  return (
+    <div>
+      <div className="sb-drive" style={{ paddingLeft: depth * 14 }}>
+        {nested ? (
+          <button
+            type="button"
+            className={`sb-disclose${open ? ' open' : ''}`}
+            title={open ? 'Hide folders' : 'Show folders'}
+            onClick={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              const next = !open
+              if (next) driveOpen.add(openKey)
+              else driveOpen.delete(openKey)
+              setOpen(next)
+            }}
+          >
+            <ChevronDown size={13} />
+          </button>
+        ) : <span className="sb-disclose spacer" />}
+        <Item
+          src={src}
+          label={group.label}
+          icon={nested ? (open ? <FolderOpen size={15} /> : <Folder size={15} />) : <Images size={15} />}
+          count={group.count}
+          title={group.path}
+        />
+      </div>
+      {open && group.children.map((c) => <DriveNode key={c.path} group={c} depth={depth + 1} />)}
+    </div>
+  )
+}
+
+function DriveRoot({ id, label, email, path, count, bytes, groups }: {
+  id: number
+  label: string
+  email: string
+  path: string
+  count?: number
+  bytes?: number
+  groups: DriveGroup[]
+}) {
+  const openKey = `root:${id}`
+  const [open, setOpen] = useState(() => driveOpen.has(openKey))
+  return (
+    <div>
+      <div className="sb-drive">
+        {groups.length > 0 ? (
+          <button
+            type="button"
+            className={`sb-disclose${open ? ' open' : ''}`}
+            title={open ? 'Hide albums' : 'Show albums'}
+            onClick={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              const next = !open
+              if (next) driveOpen.add(openKey)
+              else driveOpen.delete(openKey)
+              setOpen(next)
+            }}
+          >
+            <ChevronDown size={13} />
+          </button>
+        ) : <span className="sb-disclose spacer" />}
+        <Item
+          src={`drive:${id}`}
+          wrap
+          label={label}
+          icon={<Cloud size={16} />}
+          count={count}
+          bytes={bytes}
+          title={`${email} · ${path}`}
+        />
+      </div>
+      {open && groups.map((g) => <DriveNode key={g.path} group={g} depth={1} />)}
+    </div>
+  )
+}
+
 export function Sidebar({ peek = false, onLeave }: { peek?: boolean; onLeave?: () => void }) {
   const counts = useStore((s) => s.counts)
   const albums = useStore((s) => s.albums)
   const folders = useStore((s) => s.folders)
   const drives = useCloud((s) => s.connections)
+  const driveGroups = useStore((s) => s.driveGroups)
   return (
     <aside className={`sidebar glass${peek ? ' peek' : ''}`} onMouseLeave={onLeave}>
       <div className="sidebar-top no-drag">
@@ -280,15 +368,15 @@ export function Sidebar({ peek = false, onLeave }: { peek?: boolean; onLeave?: (
         {drives.length > 0 && (
           <Section title="Google Drive">
             {drives.map((c) => (
-              <Item
+              <DriveRoot
                 key={c.id}
-                src={`drive:${c.id}`}
-                wrap
+                id={c.id}
                 label={driveName(c.rootFolderPath, c.accountEmail)}
-                icon={<Cloud size={16} />}
+                email={c.accountEmail}
+                path={c.rootFolderPath}
                 count={counts[`drive:${c.id}`]}
                 bytes={c.bytes}
-                title={`${c.accountEmail} · ${c.rootFolderPath}`}
+                groups={driveGroups.filter((g) => g.connectionId === c.id)}
               />
             ))}
           </Section>

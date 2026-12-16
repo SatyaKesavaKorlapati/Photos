@@ -7,6 +7,7 @@ import { exposureLabel, formatBytes, formatDayLong, formatDuration, formatTime }
 import { LiveIcon, PortraitIcon } from './Icons'
 import { StorageCard } from '../cloud/StorageCard'
 import { PlaceTags, placeOf } from './cloud/PlaceTags'
+import { visibleQuality } from '../../../shared/qualityTags'
 
 const detailCache = new Map<number, AssetDetail>()
 
@@ -65,7 +66,7 @@ function MiniMap({ lat, lon }: { lat: number; lon: number }) {
   )
 }
 
-function tagClass(q: string): string {
+export function tagClass(q: string): string {
   if (q === 'HDR') return ' hdr'
   if (q === 'Dolby Vision') return ' dv'
   if (q === 'ProRAW' || q === '4K' || q === '48 MP') return ' accent'
@@ -73,9 +74,10 @@ function tagClass(q: string): string {
 }
 
 function QualityTags({ d, extra }: { d: AssetDetail; extra?: ReactNode }) {
+  const tags = visibleQuality(d)
   return (
     <div className="qtags">
-      {d.quality.map((q) => (
+      {tags.map((q) => (
         <span key={q} className={`qtag${tagClass(q)}`}>{q}</span>
       ))}
       {extra}

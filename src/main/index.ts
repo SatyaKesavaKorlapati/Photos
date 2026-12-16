@@ -7,7 +7,7 @@ import { openDb, getDb } from './db'
 import { isImporting, processMetadata, runImport } from './importer'
 import { handleMediaProtocol, registerSchemes } from './protocol'
 import {
-  addToAlbum, assetDetail, createAlbum, deleteAlbum, listAlbums, listAssets, listFolders, listImports, moveAlbum, purgeAssets,
+  addToAlbum, assetDetail, createAlbum, deleteAlbum, listAlbums, listAssets, listDriveGroups, listFolders, listImports, moveAlbum, purgeAssets,
   removeFromAlbum, renameAlbum, setText, sidebarCounts, suggest, updateAssets
 } from './queries'
 import { backgroundProgress, cachePath, displayPath, ensureFull, ensurePreview, getRenderRow, localFile, onThumbnailDone, runBackgroundThumbs, setCacheRoot } from './render'
@@ -20,11 +20,15 @@ import type { EditRecipe } from '../shared/edits'
 import { connections, destinations, prepareFiles, saveConnections, shareFiles, type ShareConnection } from './share'
 import { ensureDepth } from './depth'
 import { registerCloudIpc } from './ipc/cloud'
-import { flushCatalogs, initCloud, needsCatalogFlush, openCloudFile, setCloudHooks, shutdownCloud, startPolling } from './cloud/service'
+import { flushCatalogs, initCloud, needsCatalogFlush, onIndexed, openCloudFile, setCloudHooks, shutdownCloud, startPolling } from './cloud/service'
+import { dropStaleVideoPosters } from './services/thumbnails'
 import { CLOUD } from '../shared/cloudContract'
 import { isCloudPath } from './cloud/paths'
 import { cachedCopy } from './services/downloader'
 import { linkLocalCopies } from './services/localLink'
+import { backfillQuality } from './services/qualityBackfill'
+import { detachMisfiledSources } from './cloud/connections'
+import { repairCloudDates } from './services/cloudDates'
 app.setName('Photos')
 if (process.platform === 'win32') app.setAppUserModelId('com.satyakesava.photos')
 registerSchemes()
@@ -283,6 +287,7 @@ function registerIpc(): void {
   ipcMain.handle('library:list', (_e, source: string) => listAssets(source))
   ipcMain.handle('library:counts', () => ({ ...sidebarCounts(), importing: isImporting(), thumbs: backgroundProgress() }))
   ipcMain.handle('library:folders', () => listFolders())
+  ipcMain.handle('library:driveGroups', () => listDriveGroups())
   ipcMain.handle('library:imports', () => listImports())
   ipcMain.handle('library:suggest', (_e, q: string) => suggest(q))
   ipcMain.handle('asset:detail', (_e, id: number) => assetDetail(id))
@@ -460,8 +465,18 @@ app.whenReady().then(async () => {
   handleMediaProtocol()
   registerIpc()
   initCloud((ev) => send(CLOUD.event, ev))
+  dropStaleVideoPosters()
   setCloudHooks({ libraryChanged, appActive: () => !!win && win.isVisible() && !win.isMinimized() })
-  void linkLocalCopies().then((n) => { if (n) libraryChanged() }).catch(() => undefined)
+  backfillQuality()
+  if (detachMisfiledSources()) libraryChanged()
+  const fixDates = () => repairCloudDates().then((n) => { if (n) libraryChanged() }).catch(() => undefined)
+  onIndexed(() => { void fixDates() })
+  void fixDates()
+  void linkLocalCopies().then((n) => {
+    if (!n) return
+    libraryChanged()
+    void processMetadata().then(() => libraryChanged())
+  }).catch(() => undefined)
   registerCloudIpc({ libraryChanged })
   startPolling()
   cloudReady = true

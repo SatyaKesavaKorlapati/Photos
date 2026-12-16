@@ -95,7 +95,22 @@ export function sourceTitle(source: string): string {
   if (source.startsWith('import:')) return 'Import'
   if (source.startsWith('search:')) return `“${source.slice(7)}”`
   if (source.startsWith('drive:')) {
-    const c = cloudSnapshot().connections.find((x) => x.id === Number(source.slice(6)))
+    const rest = source.slice(6)
+    const sep = rest.indexOf(':')
+    const id = Number(sep < 0 ? rest : rest.slice(0, sep))
+    const folder = sep < 0 ? '' : rest.slice(sep + 1)
+    if (folder) {
+      const walk = (list: typeof s.driveGroups): string | undefined => {
+        for (const g of list) {
+          if (g.connectionId === id && g.path === folder) return g.label
+          const hit = walk(g.children)
+          if (hit) return hit
+        }
+        return undefined
+      }
+      return walk(s.driveGroups) ?? folder.split('/').pop() ?? 'Album'
+    }
+    const c = cloudSnapshot().connections.find((x) => x.id === id)
     return c ? (c.rootFolderPath.split('/').filter(Boolean).pop() || c.accountEmail) : 'Google Drive'
   }
   return TITLES[source] ?? source

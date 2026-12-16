@@ -46,7 +46,7 @@ export interface Settings {
 }
 
 export interface CloudSettings {
-  /** The project's real Drive "Queries per day"; the app caps itself well below it regardless. */
+  /** Unused. Drive has no daily request cap; the per-minute unit limits live in the quota governor. */
   quotaDailyCeiling: number
   cacheCapBytes: number
   /** Stable id for this computer, written into the portable catalog manifest. */

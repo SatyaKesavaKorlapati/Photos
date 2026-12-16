@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
-import { AlertTriangle, Cloud, Loader2, Plus, RefreshCw, X } from 'lucide-react'
-import { confirmSheet, setState, toast } from '../../store'
+import { AlertTriangle, ChevronDown, ChevronUp, Cloud, FolderPlus, Loader2, Plus, RefreshCw, X } from 'lucide-react'
+import { confirmSheet, setState, toast, type MenuItem, type Sheet } from '../../store'
+import { openMenu } from '../Menu'
 import { Slider, Switch } from '../Controls'
 import { cloud, CloudUiError, refreshCloud, useCloud } from '../../cloud/client'
 import { formatBytes } from '../../util'
 import type { CacheStats, CloudConnection, QuotaState } from '../../../../shared/cloudContract'
+import { FolderPicker } from './ConnectDriveDialog'
 
 const close = (): void => setState({ sheet: null })
 
@@ -18,16 +20,20 @@ const ago = (t: number | null): string => {
 }
 
 function QuotaMeter({ q }: { q: QuotaState }) {
-  const pct = Math.min(100, (q.usedToday / q.ceiling) * 100)
+  const pct = Math.min(100, (q.usedMinute / q.perMinute) * 100)
   return (
     <div className="row">
       <div className="rl">
-        Drive requests today
+        Drive quota this minute
         <small>
-          {q.usedToday.toLocaleString()} of {q.ceiling.toLocaleString()}
-          {q.blocked ? ' · paused until midnight except for things you open' : q.conserveMode ? ' · conserving: background checks slowed down' : ''}
+          {q.usedMinute.toLocaleString()} of {q.perMinute.toLocaleString()} units for this account
+          {q.blocked ? ' · waiting for the minute to roll' : q.conserveMode ? ' · background work is leaving room for what you open' : ''}
         </small>
         <div className="cloud-meter"><div style={{ width: `${pct}%` }} className={q.blocked ? 'bad' : q.conserveMode ? 'warn' : ''} /></div>
+        <small>
+          Google resets this every minute. The project can use {q.perMinuteProject.toLocaleString()} units a minute.
+          There is no hourly or daily request cap. Uploads are limited to 750 GB a day and 5 TB per file.
+        </small>
       </div>
     </div>
   )
@@ -97,7 +103,7 @@ function CacheSection() {
   )
 }
 
-function ConnectionRow({ c, index, total, order }: { c: CloudConnection; index: number; total: number; order: number[] }) {
+function ConnectionRow({ c, index, total, order, home }: { c: CloudConnection; index: number; total: number; order: number[]; home: Sheet }) {
   const progress = useCloud((s) => s.indexing[c.id])
   const [busy, setBusy] = useState(false)
   const run = async (fn: () => Promise<unknown>) => {
@@ -118,67 +124,142 @@ function ConnectionRow({ c, index, total, order }: { c: CloudConnection; index: 
     run(() => cloud.updateConnection(c.id, { order: next }))
   }
   const indexing = progress && progress.phase !== 'done' && progress.phase !== 'error'
+  const folder = c.rootFolderPath.split('/').filter(Boolean).pop() || 'My Drive'
   return (
     <div className="row cloud-conn">
       <div className="rl">
-        {c.accountEmail}
-        <small>
-          {c.rootFolderPath} · {c.assetCount.toLocaleString()} items · indexed {ago(c.lastIndexedAt)}
-          {total > 1 && ` · priority ${index + 1}`}
+        <span className="conn-title">{folder}{total > 1 && <span className="prio">Priority {index + 1}</span>}</span>
+        <small title={c.rootFolderPath}>
+          {c.accountEmail} · {c.assetCount.toLocaleString()} items · indexed {ago(c.lastIndexedAt)}
         </small>
         {indexing && <small className="cloud-progress"><Loader2 size={11} className="spin" /> {progress.phase === 'listing' ? `Reading Drive… ${progress.scanned.toLocaleString()} files` : `Matching… ${progress.matched.toLocaleString()} matched, ${progress.added.toLocaleString()} new`}</small>}
         {c.status === 'reauth_required' && <small className="cloud-warn"><AlertTriangle size={11} /> Access expired or was revoked.</small>}
         {c.status === 'error' && c.lastError && <small className="cloud-warn"><AlertTriangle size={11} /> {c.lastError}</small>}
       </div>
-      {total > 1 && <button className="tb-btn" title="Higher priority" disabled={index === 0 || busy} onClick={() => move(-1)}>↑</button>}
-      {total > 1 && <button className="tb-btn" title="Lower priority" disabled={index === total - 1 || busy} onClick={() => move(1)}>↓</button>}
-      {c.status === 'reauth_required' ? (
-        <button className="btn" disabled={busy} onClick={() => run(() => cloud.connect({ reconnectId: c.id }))}>Reconnect…</button>
-      ) : (
-        <button className="tb-btn" title="Check for changes now" disabled={busy || !!indexing} onClick={() => run(() => cloud.startIndex(c.id, 'incremental'))}><RefreshCw size={14} /></button>
-      )}
-      <button className="tb-btn" title="Disconnect" disabled={busy} onClick={async () => {
+      <div className="conn-tools" role="group" aria-label="Folder actions">
+        {total > 1 && (
+          <>
+            <button type="button" title="Higher priority" disabled={index === 0 || busy} onClick={() => move(-1)}><ChevronUp size={14} /></button>
+            <button type="button" title="Lower priority" disabled={index === total - 1 || busy} onClick={() => move(1)}><ChevronDown size={14} /></button>
+            <span className="sep" />
+          </>
+        )}
+        {c.status === 'reauth_required' ? (
+          <button type="button" className="wide" disabled={busy} onClick={() => run(() => cloud.connect({ reconnectId: c.id }))}>Reconnect</button>
+        ) : (
+          <button type="button" title="Check for changes" disabled={busy || !!indexing} onClick={() => run(() => cloud.startIndex(c.id, 'incremental'))}><RefreshCw size={14} /></button>
+        )}
+        <span className="sep" />
+        <button type="button" className="danger" title="Disconnect" disabled={busy} onClick={async () => {
         const ok = await confirmSheet({
           title: `Disconnect ${c.accountEmail}?`,
           message: 'Photos that exist only in this Drive leave your library. Files in Drive and photos on this computer are not touched.',
           confirm: 'Disconnect',
           danger: true
         })
-        setState({ sheet: { kind: 'cloud' } })
+        setState({ sheet: home })
         if (ok) run(async () => toast(`Disconnected · ${(await cloud.removeConnection(c.id)).toLocaleString()} cloud-only items removed from the library`))
-      }}><X size={14} /></button>
+      }}><X size={13} /></button>
+      </div>
     </div>
   )
 }
 
-export function CloudSettings() {
+export function CloudSettings({ embedded = false, home = { kind: 'cloud' } }: { embedded?: boolean; home?: Sheet }) {
   const connections = useCloud((s) => s.connections)
   const liveQuota = useCloud((s) => s.quota)
   const [quota, setQuota] = useState<QuotaState | null>(null)
+  const [pick, setPick] = useState<{ pendingId: string; catalog: boolean; email: string } | null>(null)
+  const [adding, setAdding] = useState(false)
   useEffect(() => {
     refreshCloud()
     cloud.getQuotaState().then(setQuota).catch(() => undefined)
   }, [])
   const q = liveQuota ?? quota
   const order = connections.map((c) => c.id)
-  return (
-    <div className="sheet-backdrop" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="sheet settings-sheet cloud-settings" style={{ width: 640 }}>
-        <div className="sheet-head">
-          <div>
-            <h2><Cloud size={18} style={{ verticalAlign: -3, marginRight: 8 }} />Cloud Library</h2>
-            <p className="lead">Browse Google Drive photos without downloading them, and free up space on this computer.</p>
-          </div>
-          <button type="button" className="sheet-close" title="Close" onClick={close}><X size={15} /></button>
-        </div>
-        <div className="settings-scroll">
+  const accounts: { email: string; folders: CloudConnection[] }[] = []
+  for (const c of connections) {
+    const hit = accounts.find((a) => a.email === c.accountEmail)
+    if (hit) hit.folders.push(c)
+    else accounts.push({ email: c.accountEmail, folders: [c] })
+  }
+  const startFolder = async (c: CloudConnection) => {
+    setAdding(true)
+    try {
+      const pending = await cloud.addFolder(c.id)
+      setPick({ pendingId: pending.pendingId, catalog: c.catalogEnabled, email: c.accountEmail })
+    } catch (e) {
+      toast((e as CloudUiError).message)
+    } finally {
+      setAdding(false)
+    }
+  }
+  const finishFolder = async (f: { id: string; path: string }) => {
+    if (!pick) return
+    try {
+      const conn = await cloud.finishConnect({ pendingId: pick.pendingId, folderId: f.id, folderPath: f.path, catalogEnabled: pick.catalog })
+      if (conn) {
+        await cloud.startIndex(conn.id, 'full').catch(() => undefined)
+        toast(`Indexing ${conn.rootFolderPath} on ${conn.accountEmail}`)
+      }
+      await refreshCloud()
+      setPick(null)
+    } catch (e) {
+      toast((e as CloudUiError).message)
+    }
+  }
+  const cancelFolder = async () => {
+    if (pick) await cloud.finishConnect({ pendingId: pick.pendingId, folderId: '', folderPath: '', catalogEnabled: false }).catch(() => undefined)
+    setPick(null)
+  }
+  const body = (
+        <div className={embedded ? '' : 'settings-scroll'}>
+          {pick && (
+            <>
+              <div className="group-title">Add a folder · {pick.email}</div>
+              <p className="lead">Choose another folder on this account. Sub-folders are included. Photos already in the library stay as one copy.</p>
+              <FolderPicker target={{ pendingId: pick.pendingId }} onPick={finishFolder} />
+              <div className="actions" style={{ marginTop: 8 }}>
+                <button className="btn" onClick={cancelFolder}>Cancel</button>
+              </div>
+            </>
+          )}
           <div className="group-title">Accounts</div>
           <div className="group-box">
             {connections.length === 0 && <div className="row"><div className="rl">No accounts connected<small>Your library stays exactly as it is until you connect one.</small></div></div>}
-            {connections.map((c, i) => <ConnectionRow key={c.id} c={c} index={i} total={connections.length} order={order} />)}
+            {accounts.map((a) => (
+              <div className="cloud-account" key={a.email}>
+                {a.folders.map((c) => <ConnectionRow key={c.id} c={c} index={order.indexOf(c.id)} total={connections.length} order={order} home={home} />)}
+              </div>
+            ))}
             <div className="row">
-              <div className="rl">{connections.length ? 'Add another account' : 'Connect Google Drive'}<small>Read-only access to the folder you choose.</small></div>
-              <button className="btn" onClick={() => setState({ sheet: { kind: 'cloud-connect' } })}><Plus size={13} style={{ verticalAlign: -2 }} /> Connect…</button>
+              <div className="rl">{connections.length ? 'Add to Google Drive' : 'Connect Google Drive'}<small>{connections.length ? 'A new account, or another folder on one you already use.' : 'Read-only access to the folder you choose.'}</small></div>
+              <button
+                className="btn"
+                disabled={adding || !!pick}
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect()
+                  const usable = accounts.flatMap((a) => {
+                    const c = a.folders.find((f) => f.status !== 'reauth_required')
+                    return c ? [{ email: a.email, folders: a.folders.length, c }] : []
+                  })
+                  const chooseAccount = () => {
+                    window.setTimeout(() => openMenu(rect, [
+                      { label: 'Choose an account', header: true },
+                      ...usable.map(({ email, folders, c }) => ({
+                        label: email,
+                        icon: <Cloud size={15} />,
+                        shortcut: folders === 1 ? '1 folder' : `${folders} folders`,
+                        onClick: () => startFolder(c)
+                      }))
+                    ], 'right'), 0)
+                  }
+                  openMenu(rect, [
+                    { label: 'Add account', icon: <Plus size={15} />, onClick: () => setState({ sheet: { kind: 'cloud-connect' } }) },
+                    { label: 'Add a folder', icon: <FolderPlus size={15} />, disabled: usable.length === 0, onClick: chooseAccount }
+                  ], 'right')
+                }}
+              ><Plus size={14} /> Add</button>
             </div>
           </div>
 
@@ -188,11 +269,13 @@ export function CloudSettings() {
               <div className="group-box">
                 {connections.map((c) => (
                   <div className="row" key={c.id}>
-                    <div className="rl">{c.accountEmail}<small>Keep albums, favorites, edits and thumbnails in .photosapp so another computer opens this library quickly. Album deletions do not sync between machines.</small></div>
+                    <div className="rl">{c.rootFolderPath.split('/').filter(Boolean).pop() || 'My Drive'}<small>{c.accountEmail} · Albums, favorites, edits and thumbnails travel with this folder. Deletions stay on this computer.</small></div>
                     {c.catalogEnabled && (
-                      <button className="tb-btn" title="Sync catalog now" onClick={() => cloud.syncCatalog(c.id, 'auto')
-                        .then((r) => toast(r.pushed ? `Catalog saved${r.added || r.merged ? ` · merged ${r.added + r.merged} items from another computer` : ''}` : 'Catalog is up to date'))
-                        .catch((e: CloudUiError) => toast(e.message))}><RefreshCw size={14} /></button>
+                      <div className="conn-tools">
+                        <button type="button" title="Sync catalog now" onClick={() => cloud.syncCatalog(c.id, 'auto')
+                          .then((r) => toast(r.pushed ? `Catalog saved${r.added || r.merged ? ` · merged ${r.added + r.merged} items from another computer` : ''}` : 'Catalog is up to date'))
+                          .catch((e: CloudUiError) => toast(e.message))}><RefreshCw size={14} /></button>
+                      </div>
                     )}
                     <Switch on={c.catalogEnabled} onChange={(v) => cloud.updateConnection(c.id, { catalogEnabled: v }).then(refreshCloud).catch((e: CloudUiError) => toast(e.message))} />
                   </div>
@@ -215,10 +298,25 @@ export function CloudSettings() {
             </>
           )}
 
-          <div className="actions">
-            <button className="btn primary" onClick={close}>Done</button>
-          </div>
+          {!embedded && (
+            <div className="actions">
+              <button className="btn primary" onClick={close}>Done</button>
+            </div>
+          )}
         </div>
+  )
+  if (embedded) return body
+  return (
+    <div className="sheet-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !pick && close()}>
+      <div className="sheet settings-sheet cloud-settings" style={{ width: 640 }}>
+        <div className="sheet-head">
+          <div>
+            <h2><Cloud size={18} style={{ verticalAlign: -3, marginRight: 8 }} />Cloud Library</h2>
+            <p className="lead">Browse Google Drive photos without downloading them, and free up space on this computer.</p>
+          </div>
+          <button type="button" className="sheet-close" title="Close" onClick={close}><X size={15} /></button>
+        </div>
+        {body}
       </div>
     </div>
   )

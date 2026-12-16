@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { getDb, tx } from '../db'
 import { CloudError, toCloudError } from '../cloud/errors'
 import { cloudPath } from '../cloud/paths'
+import { derivedQuality, formatLabel } from '../../shared/qualityTags'
 import { classify, groupKey, pairRemote, relDirOf, type RemoteGroup, type SourceRole } from '../util/livePhoto'
 import { stemKey } from '../scan'
+import { bestCaptureTime } from '../util/captureTime'
 import type { CloudProvider, RemoteFile } from '../cloud/provider'
 import type { ConnectionRow } from '../cloud/connections'
 import type { IndexProgress } from '../../shared/cloudContract'
@@ -22,13 +24,6 @@ interface SourceRef { assetId: number; role: SourceRole; md5: string | null; pat
 
 const BATCH = 400
 
-/** EXIF-style local time as Drive reports it ("2024:05:01 12:34:56"). */
-function driveTime(s: string | undefined): number | null {
-  const m = s?.match(/^(\d{4})[:-](\d{2})[:-](\d{2})[ T](\d{2}):(\d{2}):(\d{2})/)
-  if (!m || +m[1] < 1971) return null
-  return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime()
-}
-
 const sizeKey = (name: string, size: number): string => `${name.toLowerCase()}|${size}`
 
 class Matcher {
@@ -37,6 +32,8 @@ class Matcher {
   readonly sources = new Map<string, SourceRef>()
   readonly byGroup = new Map<string, number>()
   readonly seen = new Set<string>()
+  /** Assets that already belong to some other Drive folder. A shared file name is not enough to glue those together. */
+  readonly ownedElsewhere = new Set<number>()
 
   constructor(readonly conn: ConnectionRow) {
     const d = getDb()
@@ -46,6 +43,9 @@ class Matcher {
     }
     for (const r of d.prepare("SELECT asset_id, remote_md5 FROM cloud_asset_sources WHERE role = 'primary' AND remote_md5 IS NOT NULL").all() as { asset_id: number; remote_md5: string }[]) {
       if (!this.byMd5.has(r.remote_md5)) this.byMd5.set(r.remote_md5, r.asset_id)
+    }
+    for (const r of d.prepare('SELECT DISTINCT asset_id FROM cloud_asset_sources WHERE cloud_connection_id != ?').all(conn.id) as { asset_id: number }[]) {
+      this.ownedElsewhere.add(r.asset_id)
     }
     for (const r of d.prepare('SELECT asset_id, cloud_file_id, role, remote_md5, remote_path FROM cloud_asset_sources WHERE cloud_connection_id = ?').all(conn.id) as { asset_id: number; cloud_file_id: string; role: SourceRole; remote_md5: string | null; remote_path: string }[]) {
       this.sources.set(r.cloud_file_id, { assetId: r.asset_id, role: r.role, md5: r.remote_md5, path: r.remote_path })
@@ -74,8 +74,8 @@ export class Indexer {
   }
 
   async run(): Promise<IndexProgress & { pageToken: string }> {
-    const calls0 = this.provider.getQuotaState().usedToday
-    const track = () => { this.progress.apiCalls = this.provider.getQuotaState().usedToday - calls0 }
+    const calls0 = this.provider.getQuotaState().usedMinute
+    const track = () => { this.progress.apiCalls = Math.max(0, this.provider.getQuotaState().usedMinute - calls0) }
     try {
       const m = new Matcher(this.conn)
       let pageToken: string
@@ -123,7 +123,10 @@ export class Indexer {
     const p = g.primary
     let assetId = m.sources.get(p.fileId)?.assetId ?? m.byGroup.get(g.key)
     if (assetId === undefined && p.md5) assetId = m.byMd5.get(p.md5)
-    if (assetId === undefined) assetId = m.byNameSize.get(sizeKey(p.name, p.size))
+    if (assetId === undefined) {
+      const named = m.byNameSize.get(sizeKey(p.name, p.size))
+      if (named !== undefined && !m.ownedElsewhere.has(named)) assetId = named
+    }
     // A companion arriving on its own (the .MOV after its .HEIC) groups alone; it joins the existing asset in its real role.
     const joined = assetId !== undefined && !m.sources.has(p.fileId) && m.byGroup.get(g.key) === assetId &&
       !!d.prepare("SELECT 1 FROM cloud_asset_sources WHERE asset_id = ? AND role = 'primary' AND cloud_connection_id = ?").get(assetId, this.conn.id)
@@ -200,25 +203,37 @@ export class Indexer {
     const liveEdited = find('live_edited')
     const aae = find('sidecar_aae')
     const total = g.members.reduce((s, x) => s + x.file.size, 0)
-    const taken = driveTime(im?.time) ?? (p.modifiedTime || p.createdTime || now)
+    const taken = bestCaptureTime({
+      imageTime: im?.time, name: p.name, dir: g.relDir,
+      modifiedTime: p.modifiedTime, createdTime: p.createdTime, now
+    })
     const root = this.conn.root_folder_path.replace(/^\/+|\/+$/g, '')
     const dir = ['Google Drive', root, g.relDir].filter(Boolean).join('/')
     const subtypes = [live && g.kind === 'photo' ? 'live' : '', edited ? 'edited' : ''].filter(Boolean).join(',')
+    const width = im?.width ?? vm?.width ?? null
+    const height = im?.height ?? vm?.height ?? null
+    const quality = derivedQuality({ name: p.name, kind: g.kind, width, height, subtypes })
+    const tech = {
+      format: formatLabel(p.name) || quality[0] || '',
+      fileFormat: (p.name.split('.').pop() ?? '').toUpperCase(),
+      megapixels: g.kind === 'photo' && width && height ? Math.round((width * height) / 1e6) : undefined
+    }
     const r = getDb().prepare(`INSERT INTO assets (group_key, dir, name, kind, original_path, edited_path, live_path, live_edited_path, aae_path, sidecars,
         size_original, size_total, width, height, duration, taken_at, mtime, imported_at, make, model, iso, fnumber, exposure, focal, lat, lon, alt,
-        subtypes, meta_done, thumb_done, local_present, cloud_state)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 0, 'cloud_only')`)
+        subtypes, quality, tech, meta_done, thumb_done, local_present, cloud_state)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 0, 'cloud_only')`)
       .run(
         `cloud:${this.conn.id}:${p.fileId}`, dir, p.name, g.kind, cloudPath(this.conn.id, p.fileId),
         edited ? cloudPath(this.conn.id, edited.fileId) : null,
         live ? cloudPath(this.conn.id, live.fileId) : null,
         liveEdited ? cloudPath(this.conn.id, liveEdited.fileId) : null,
         aae ? cloudPath(this.conn.id, aae.fileId) : null,
-        p.size, total, im?.width ?? vm?.width ?? null, im?.height ?? vm?.height ?? null,
+        p.size, total, width, height,
         g.kind === 'video' && vm?.durationMillis ? vm.durationMillis / 1000 : null,
         taken, p.modifiedTime || now, now,
         im?.cameraMake ?? null, im?.cameraModel ?? null, im?.iso ?? null, im?.aperture ?? null, im?.exposureTime ?? null, im?.focalLength ?? null,
-        im?.latitude ?? null, im?.longitude ?? null, im?.altitude ?? null, subtypes
+        im?.latitude ?? null, im?.longitude ?? null, im?.altitude ?? null, subtypes,
+        JSON.stringify(quality), JSON.stringify(tech)
       )
     return Number(r.lastInsertRowid)
   }

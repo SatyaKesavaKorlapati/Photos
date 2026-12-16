@@ -1,6 +1,6 @@
 import { useSyncExternalStore, type ReactNode } from 'react'
 import { api, setEditVersions } from './api'
-import type { Album, FolderEntry, GridAsset, ImportEntry, ImportProgress, LibraryView, Settings, ShowFilter, ThumbProgress } from './types'
+import type { Album, DriveGroup, FolderEntry, GridAsset, ImportEntry, ImportProgress, LibraryView, Settings, ShowFilter, ThumbProgress } from './types'
 
 export interface ViewerState {
   ids: number[]
@@ -32,14 +32,28 @@ export interface MenuState {
   above?: number
 }
 
+export type SettingsPage = 'appearance' | 'library' | 'playback' | 'sharing' | 'drive' | 'storage'
+
+/** Kept while Settings is open, including detours like shortcuts, so Back returns to the same page. */
+let settingsSession: { page: SettingsPage; q: string } | null = null
+export function settingsMemory(): { page: SettingsPage; q: string } | null {
+  return settingsSession
+}
+export function rememberSettings(page: SettingsPage, q: string): void {
+  settingsSession = { page, q }
+}
+export function clearSettingsMemory(): void {
+  settingsSession = null
+}
+
 export type Sheet =
   | { kind: 'import'; folders?: string[]; files?: string[] }
-  | { kind: 'settings' }
+  | { kind: 'settings'; page?: SettingsPage }
   | { kind: 'prompt'; title: string; placeholder: string; confirm: string; initial?: string; onSubmit: (v: string) => void }
   | { kind: 'confirm'; title: string; message: string; confirm: string; danger?: boolean; icon?: ReactNode; onConfirm: () => void; onCancel?: () => void }
   | { kind: 'export'; ids: number[]; unmodified?: boolean; saver?: boolean }
-  | { kind: 'shortcuts' }
-  | { kind: 'connections' }
+  | { kind: 'shortcuts'; fromSettings?: boolean }
+  | { kind: 'connections'; fromSettings?: boolean }
   | { kind: 'cloud' }
   | { kind: 'cloud-connect' }
   | { kind: 'offload'; assetIds?: number[] }
@@ -66,6 +80,7 @@ export interface State {
   counts: Record<string, number>
   albums: Album[]
   folders: FolderEntry[]
+  driveGroups: DriveGroup[]
   imports: ImportEntry[]
   settings: Settings | null
   importProgress: ImportProgress | null
@@ -107,6 +122,7 @@ let state: State = {
   counts: {},
   albums: [],
   folders: [],
+  driveGroups: [],
   imports: [],
   settings: null,
   importProgress: null,
@@ -181,8 +197,8 @@ export async function loadAssets(source = state.source): Promise<void> {
 }
 
 export async function refreshMeta(): Promise<void> {
-  const [counts, albums, folders, imports] = await Promise.all([api.counts(), api.albums(), api.folders(), api.imports()])
-  setState({ counts, albums, folders, imports, thumbProgress: counts.thumbs })
+  const [counts, albums, folders, imports, driveGroups] = await Promise.all([api.counts(), api.albums(), api.folders(), api.imports(), api.driveGroups()])
+  setState({ counts, albums, folders, imports, driveGroups, thumbProgress: counts.thumbs })
 }
 
 export async function refreshAll(): Promise<void> {

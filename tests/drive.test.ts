@@ -16,7 +16,7 @@ function memStore(t: OAuthTokens): TokenStore {
   } as unknown as TokenStore
 }
 
-const governor = () => new QuotaGovernor({ ceiling: () => 3000, load: () => ({ used: 0, day: '' }), save: () => undefined })
+const governor = () => new QuotaGovernor()
 
 /** A tiny Drive: `root` holds two year folders, each holding month folders with photos. */
 function fakeDrive() {
@@ -62,7 +62,7 @@ describe('GoogleDriveProvider', () => {
     expect(all).toHaveLength(72)
     expect(all[0].relativePath).toMatch(/^2023\/01\/IMG_/)
     expect(d.calls.length).toBe(3)
-    expect(g.state().usedToday).toBe(3)
+    expect(g.state().usedMinute).toBe(300)
   })
 
   it('refreshes once on 401 and repeats the request', async () => {

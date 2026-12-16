@@ -1,108 +1,85 @@
-import { CloudError } from './errors'
 import type { QuotaState } from '../../shared/cloudContract'
 
-export interface QuotaStore {
-  ceiling(): number
-  load(): { used: number; day: string }
-  save(used: number, day: string): void
-}
-
 export interface QuotaOptions {
-  capacity?: number
-  refillPerSecond?: number
+  /** Override the per-user per-minute ceiling. Tests use a small value. */
+  perMinute?: number
   now?: () => number
   sleep?: (ms: number) => Promise<void>
   onChange?: (s: QuotaState) => void
 }
 
-export const localDay = (t: number): string => {
-  const d = new Date(t)
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+/**
+ * Drive API quotas, from Google's quotas guide (updated 2026-12-04).
+ * https://developers.google.com/workspace/drive/api/guides/quotas
+ *
+ * The API counts quota units per minute, not requests per day. Staying inside the per-minute
+ * limits means there is no daily or hourly request cap. The 1 TiB daily egress figure is published
+ * and is not enforced yet.
+ */
+export const DRIVE_PER_USER_PER_MINUTE = 325_000
+export const DRIVE_PER_PROJECT_PER_MINUTE = 1_000_000
+export const DRIVE_DAILY_EGRESS_BYTES = 1024 ** 4
+export const DRIVE_UPLOAD_PER_DAY_BYTES = 750 * 1024 ** 3
+export const DRIVE_MAX_UPLOAD_BYTES = 5 * 1024 ** 4
+
+const MINUTE = 60_000
+
+/** Quota units for one Drive HTTP call. Lists cost 100, downloads 200, writes 50, reads 5. */
+export function driveQuotaUnits(url: string, method = 'GET', query?: Record<string, string>): number {
+  const verb = method.toUpperCase()
+  let path = url
+  try {
+    path = new URL(url).pathname
+  } catch { /* relative or already a path */ }
+  if (query?.alt === 'media' || path.endsWith('/download') || path.endsWith('/export')) return 200
+  if (verb !== 'GET' && verb !== 'HEAD') return 50
+  if (path.endsWith('/startPageToken')) return 5
+  if (/\/files\/?$/.test(path) || /\/changes\/?$/.test(path)) return 100
+  return 5
 }
 
 /**
- * Every Drive HTTP call goes through `acquire()`. A token bucket keeps bursts under the per-minute limit; a
- * daily counter switches to conserve mode at 80% of the ceiling and admits only foreground requests at 100%.
+ * Holds Drive calls to Google's per-minute per-user quota. Background work leaves the top 20% free
+ * so opening a photo still gets through. Thumbnail links are not Drive API calls and only use `pace()`.
  */
 export class QuotaGovernor {
-  private tokens: number
-  private last: number
-  private used: number
-  private day: string
-  private readonly capacity: number
-  private readonly refill: number
+  private readonly perMinute: number
   private readonly now: () => number
   private readonly sleep: (ms: number) => Promise<void>
-  private flushTimer: NodeJS.Timeout | null = null
+  private readonly events: { t: number; cost: number }[] = []
+  private tokens: number
+  private last: number
   private lastBand = 0
+  private readonly capacity = 100
+  private readonly refill = 10
 
-  constructor(private readonly store: QuotaStore, private readonly opts: QuotaOptions = {}) {
-    this.capacity = opts.capacity ?? 100
-    this.refill = opts.refillPerSecond ?? 10
+  constructor(private readonly opts: QuotaOptions = {}) {
+    this.perMinute = Math.max(1, opts.perMinute ?? DRIVE_PER_USER_PER_MINUTE)
     this.now = opts.now ?? Date.now
     this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)))
     this.tokens = this.capacity
     this.last = this.now()
-    const saved = store.load()
-    this.day = saved.day
-    this.used = saved.used
-    this.rollDay()
   }
 
-  private rollDay(): void {
-    const today = localDay(this.now())
-    if (today !== this.day) {
-      this.day = today
-      this.used = 0
-      this.lastBand = 0
-      this.store.save(0, today)
-    }
-  }
-
-  private refillTokens(): void {
-    const t = this.now()
-    const add = ((t - this.last) / 1000) * this.refill
-    if (add > 0) {
-      this.tokens = Math.min(this.capacity, this.tokens + add)
-      this.last = t
-    }
-  }
-
-  get ceiling(): number {
-    return Math.max(1, this.store.ceiling())
+  private usedInWindow(): number {
+    const cutoff = this.now() - MINUTE
+    while (this.events.length && this.events[0].t <= cutoff) this.events.shift()
+    return this.events.reduce((s, e) => s + e.cost, 0)
   }
 
   state(): QuotaState {
-    this.rollDay()
-    const ceiling = this.ceiling
-    return { usedToday: this.used, ceiling, conserveMode: this.used >= ceiling * 0.8, blocked: this.used >= ceiling }
-  }
-
-  private async take(cost: number): Promise<void> {
-    for (;;) {
-      this.refillTokens()
-      if (this.tokens >= cost) {
-        this.tokens -= cost
-        return
-      }
-      await this.sleep(Math.ceil(((cost - this.tokens) / this.refill) * 1000))
+    const usedMinute = this.usedInWindow()
+    return {
+      usedMinute,
+      perMinute: this.perMinute,
+      perMinuteProject: DRIVE_PER_PROJECT_PER_MINUTE,
+      conserveMode: usedMinute >= this.perMinute * 0.8,
+      blocked: usedMinute >= this.perMinute
     }
   }
 
-  /** Burst limit only: for pre-signed links (thumbnails), which Google does not count against the daily API quota. */
-  pace(): Promise<void> {
-    return this.take(1)
-  }
-
-  /** Waits for `cost` tokens. Background work is refused once the daily ceiling is reached. */
-  async acquire(cost = 1, foreground = false): Promise<void> {
-    this.rollDay()
-    if (!foreground && this.used + cost > this.ceiling) {
-      throw new CloudError('E_QUOTA_EXCEEDED', 'Daily Drive request budget reached; only actions you start will run until midnight.')
-    }
-    await this.take(cost)
-    this.used += cost
-    this.scheduleFlush()
+  private note(cost: number): void {
+    this.events.push({ t: this.now(), cost })
     const s = this.state()
     const band = s.blocked ? 2 : s.conserveMode ? 1 : 0
     if (band !== this.lastBand) {
@@ -111,15 +88,37 @@ export class QuotaGovernor {
     }
   }
 
-  private scheduleFlush(): void {
-    if (this.flushTimer) return
-    this.flushTimer = setTimeout(() => this.flush(), 2000)
-    this.flushTimer.unref?.()
+  /** Burst limit for pre-signed thumbnail links, which Google does not count as Drive API quota. */
+  async pace(): Promise<void> {
+    for (;;) {
+      const t = this.now()
+      const add = ((t - this.last) / 1000) * this.refill
+      if (add > 0) {
+        this.tokens = Math.min(this.capacity, this.tokens + add)
+        this.last = t
+      }
+      if (this.tokens >= 1) {
+        this.tokens -= 1
+        return
+      }
+      await this.sleep(Math.ceil(((1 - this.tokens) / this.refill) * 1000))
+    }
   }
 
-  flush(): void {
-    if (this.flushTimer) clearTimeout(this.flushTimer)
-    this.flushTimer = null
-    this.store.save(this.used, this.day)
+  /**
+   * Waits until this account's rolling minute can afford `cost` units.
+   * Background work waits at 80% so the rest stays available for something you just opened.
+   */
+  async acquire(cost = 5, foreground = false): Promise<void> {
+    const room = foreground ? this.perMinute : Math.floor(this.perMinute * 0.8)
+    const need = Math.min(cost, room)
+    for (;;) {
+      if (this.usedInWindow() + need <= room) {
+        this.note(need)
+        return
+      }
+      const wait = this.events.length ? this.events[0].t + MINUTE - this.now() + 1 : 250
+      await this.sleep(Math.max(1, wait))
+    }
   }
 }

@@ -68,7 +68,9 @@ export function applyDiskLinks(index: Map<string, DiskFile>): number {
   let n = 0
   tx(() => {
     const owner = d.prepare('SELECT id FROM assets WHERE original_path = ? AND id != ?')
-    const upd = d.prepare(`UPDATE assets SET original_path = ?, dir = ?, local_present = 1, cloud_state = 'synced', mtime = ? WHERE id = ?`)
+    const upd = d.prepare(`UPDATE assets SET original_path = ?, dir = ?, local_present = 1, cloud_state = 'synced', mtime = ?,
+      meta_done = CASE WHEN quality IS NULL OR quality = '' OR quality = '[]' THEN 0 ELSE meta_done END
+      WHERE id = ?`)
     for (const a of pending) {
       const hit = index.get(diskKey(a.name, a.size_original))
       if (!hit || isCacheCopy(hit.path)) continue

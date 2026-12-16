@@ -115,7 +115,7 @@ describe('range proxy', () => {
     const tokens = new Map<string, OAuthTokens>([['1', { access_token: 'old', refresh_token: 'r', expiry_date: Date.now() + 3600_000, scope: '' }]])
     const store = { load: async (k: number) => tokens.get(String(k)) ?? null, save: async (k: number, v: OAuthTokens) => void tokens.set(String(k), v) } as unknown as TokenStore
     const auth = new GoogleAuth(1, store, client, () => undefined, async (_c, t) => ({ ...t, access_token: 'new', expiry_date: Date.now() + 3600_000 }))
-    const gov = new QuotaGovernor({ ceiling: () => 3000, load: () => ({ used: 0, day: '' }), save: () => undefined })
+    const gov = new QuotaGovernor()
     const drive = new GoogleDriveProvider(1, auth, gov, http)
     const r = await drive.streamRange('f', 700, 799)
     expect(seen).toEqual([{ range: 'bytes=700-799', auth: 'Bearer old' }, { range: 'bytes=700-799', auth: 'Bearer new' }])

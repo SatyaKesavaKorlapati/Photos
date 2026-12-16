@@ -27,6 +27,7 @@ export interface CloudIpcHooks {
 
 export function registerCloudIpc(hooks: CloudIpcHooks): void {
   handle(CLOUD.connect, (p: { catalog?: boolean; reconnectId?: number }) => svc.connect(p))
+  handle(CLOUD.addFolder, (p: { connectionId: number }) => svc.addFolder(p.connectionId))
   handle(CLOUD.pickFolder, (p: { pendingId?: string; connectionId?: number; parentId?: string | null }) => svc.pickFolder(p, p.parentId ?? null))
   handle(CLOUD.finishConnect, async (p: { pendingId: string; folderId: string; folderPath: string; catalogEnabled: boolean }) => {
     if (!p.folderId) {

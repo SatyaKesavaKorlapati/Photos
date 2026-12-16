@@ -30,6 +30,7 @@ async function call<T>(channel: string, payload?: unknown): Promise<T> {
 
 export const cloud = {
   connect: (o: { catalog?: boolean; reconnectId?: number } = {}) => call<PendingConnection>(CLOUD.connect, o),
+  addFolder: (connectionId: number) => call<PendingConnection>(CLOUD.addFolder, { connectionId }),
   pickFolder: (o: { pendingId?: string; connectionId?: number; parentId?: string | null }) => call<DriveFolder[]>(CLOUD.pickFolder, o),
   finishConnect: (o: { pendingId: string; folderId: string; folderPath: string; catalogEnabled: boolean }) => call<CloudConnection | null>(CLOUD.finishConnect, o),
   listConnections: () => call<CloudConnection[]>(CLOUD.listConnections),
@@ -67,9 +68,11 @@ interface CloudState {
   summary: CloudSummary | null
   indexing: Record<number, IndexProgress>
   quota: QuotaState | null
+  /** False until the first successful connection list. A failed refresh must not look like "nothing is connected". */
+  ready: boolean
 }
 
-let state: CloudState = { connections: [], summary: null, indexing: {}, quota: null }
+let state: CloudState = { connections: [], summary: null, indexing: {}, quota: null, ready: false }
 const subs = new Set<() => void>()
 const set = (patch: Partial<CloudState>): void => {
   state = { ...state, ...patch }
@@ -77,8 +80,14 @@ const set = (patch: Partial<CloudState>): void => {
 }
 
 export async function refreshCloud(): Promise<void> {
-  const [connections, summary] = await Promise.all([cloud.listConnections().catch(() => []), cloud.summary().catch(() => null)])
-  set({ connections, summary })
+  try {
+    const connections = await cloud.listConnections()
+    set({ connections, ready: true })
+  } catch { /* keep the folders already on screen */ }
+  try {
+    const summary = await cloud.summary()
+    set({ summary })
+  } catch { /* summary is optional */ }
 }
 
 let wired = false
@@ -90,7 +99,7 @@ function wire(): void {
     if (ev.type === 'index-progress') {
       set({ indexing: { ...state.indexing, [ev.progress.connectionId]: ev.progress } })
       if (ev.progress.phase === 'done' || ev.progress.phase === 'error') refreshCloud()
-    } else if (ev.type === 'connection-status' || ev.type === 'catalog-sync' || ev.type === 'asset-state-changed') {
+    } else if (ev.type === 'connection-status' || ev.type === 'catalog-sync') {
       refreshCloud()
     } else if (ev.type === 'quota-warning') {
       set({ quota: ev.state })

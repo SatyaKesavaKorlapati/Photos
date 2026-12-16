@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react'
 import { ChevronRight, Folder, HardDrive, Loader2, X } from 'lucide-react'
-import { setState, toast } from '../../store'
+import { setState, settingsMemory, toast } from '../../store'
 import { Switch } from '../Controls'
 import { cloud, CloudUiError, refreshCloud } from '../../cloud/client'
 import type { DriveFolder, PendingConnection } from '../../../../shared/cloudContract'
 
 type Step = 'intro' | 'signing-in' | 'folder' | 'saving'
 
-const close = (): void => setState({ sheet: { kind: 'cloud' } })
+const close = (): void => {
+  const mem = settingsMemory()
+  setState({ sheet: mem ? { kind: 'settings', page: mem.page } : { kind: 'cloud' } })
+}
 
 export function FolderPicker({ target, onPick }: { target: { pendingId?: string; connectionId?: number }; onPick: (f: { id: string; path: string }) => void }) {
   const [trail, setTrail] = useState<{ id: string | null; name: string }[]>([{ id: null, name: 'My Drive' }])

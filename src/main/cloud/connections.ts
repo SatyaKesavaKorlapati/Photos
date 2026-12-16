@@ -1,4 +1,5 @@
 import { getDb, tx } from '../db'
+import { cloudPath } from './paths'
 import type { CloudConnection, CloudProviderId, CloudSummary, ConnectionStatus } from '../../shared/cloudContract'
 
 export interface ConnectionRow {
@@ -94,25 +95,126 @@ export function setPriorities(orderedIds: number[]): void {
   tx(() => orderedIds.forEach((id, i) => patchConnection(id, { priority: (i + 1) * 10 })))
 }
 
+const cloudPrefix = (id: number): string => `cloud://${id}/%`
+
+/** Clears companion paths that still point at a Drive folder which is gone. */
+function clearCloudPaths(id: number, assetId: number): void {
+  const like = cloudPrefix(id)
+  getDb().prepare(`UPDATE assets SET
+      original_path = CASE WHEN original_path LIKE ? THEN '' ELSE original_path END,
+      edited_path = CASE WHEN edited_path LIKE ? THEN NULL ELSE edited_path END,
+      live_path = CASE WHEN live_path LIKE ? THEN NULL ELSE live_path END,
+      live_edited_path = CASE WHEN live_edited_path LIKE ? THEN NULL ELSE live_edited_path END,
+      aae_path = CASE WHEN aae_path LIKE ? THEN NULL ELSE aae_path END
+    WHERE id = ?`).run(like, like, like, like, like, assetId)
+}
+
 /**
- * Drops a connection and its source rows. Cloud-only assets left without any source leave the library (they have no
- * local file); synced assets fall back to local-only. Returns the ids of removed assets.
+ * Drops a connection and every photo that existed only because of that folder.
+ * A file that also lives in another folder is given its own row first, so it stays with that folder
+ * and the removed folder's photos do not keep showing up inside it.
  */
 export function deleteConnection(id: number): number[] {
   return tx(() => {
     const d = getDb()
-    const affected = (d.prepare('SELECT DISTINCT asset_id FROM cloud_asset_sources WHERE cloud_connection_id = ?').all(id) as { asset_id: number }[]).map((r) => r.asset_id)
+    rehomeSources(d.prepare(`SELECT s.asset_id, s.cloud_connection_id AS cid, s.cloud_file_id AS fid, s.remote_path, s.remote_size,
+        s.role, c.root_folder_path
+      FROM cloud_asset_sources s
+      JOIN assets a ON a.id = s.asset_id
+      JOIN cloud_connections c ON c.id = s.cloud_connection_id
+      WHERE s.cloud_connection_id != ? AND a.group_key LIKE ?`).all(id, `cloud:${id}:%`) as unknown as SourceMove[])
+    const affected = new Set<number>([
+      ...(d.prepare('SELECT DISTINCT asset_id FROM cloud_asset_sources WHERE cloud_connection_id = ?').all(id) as { asset_id: number }[]).map((r) => r.asset_id),
+      ...(d.prepare('SELECT id FROM assets WHERE group_key LIKE ?').all(`cloud:${id}:%`) as { id: number }[]).map((r) => r.id)
+    ])
     d.prepare('DELETE FROM cloud_operations WHERE cloud_connection_id = ?').run(id)
+    d.prepare('DELETE FROM cloud_asset_sources WHERE cloud_connection_id = ?').run(id)
     d.prepare('DELETE FROM cloud_connections WHERE id = ?').run(id)
-    const orphaned: number[] = []
+    const removed: number[] = []
     for (const assetId of affected) {
-      if (d.prepare('SELECT 1 FROM cloud_asset_sources WHERE asset_id = ?').get(assetId)) continue
-      const a = d.prepare('SELECT local_present FROM assets WHERE id = ?').get(assetId) as { local_present: number } | undefined
+      const a = d.prepare('SELECT local_present, group_key, original_path FROM assets WHERE id = ?').get(assetId) as
+        { local_present: number; group_key: string; original_path: string } | undefined
       if (!a) continue
-      if (a.local_present) d.prepare("UPDATE assets SET cloud_state = 'local_only', cloud_verified_at = NULL WHERE id = ?").run(assetId)
-      else orphaned.push(assetId)
+      const bornHere = a.group_key.startsWith(`cloud:${id}:`)
+      const other = d.prepare(`SELECT cloud_connection_id AS cid, cloud_file_id AS fid FROM cloud_asset_sources
+        WHERE asset_id = ? AND role = 'primary' LIMIT 1`).get(assetId) as { cid: number; fid: string } | undefined
+      if (bornHere || (!other && !a.local_present)) {
+        removed.push(assetId)
+        continue
+      }
+      clearCloudPaths(id, assetId)
+      if (!other) {
+        d.prepare("UPDATE assets SET cloud_state = 'local_only', cloud_verified_at = NULL WHERE id = ?").run(assetId)
+      } else if (a.original_path.startsWith(`cloud://${id}/`) || a.original_path === '') {
+        d.prepare('UPDATE assets SET original_path = ?, group_key = ? WHERE id = ?')
+          .run(cloudPath(other.cid, other.fid), `cloud:${other.cid}:${other.fid}`, assetId)
+      }
     }
-    if (orphaned.length) d.prepare(`DELETE FROM assets WHERE id IN (${orphaned.map(() => '?').join(',')})`).run(...orphaned)
-    return orphaned
+    if (removed.length) {
+      const marks = removed.map(() => '?').join(',')
+      d.prepare(`DELETE FROM album_assets WHERE asset_id IN (${marks})`).run(...removed)
+      d.prepare(`DELETE FROM assets WHERE id IN (${marks})`).run(...removed)
+    }
+    return removed
   })
+}
+
+interface SourceMove {
+  asset_id: number
+  cid: number
+  fid: string
+  remote_path: string
+  remote_size: number
+  role: string
+  root_folder_path: string
+}
+
+/** Gives each file its own photo row so it no longer appears inside a different Drive folder. */
+function rehomeSources(rows: SourceMove[]): number {
+  if (!rows.length) return 0
+  const d = getDb()
+  const del = d.prepare('DELETE FROM cloud_asset_sources WHERE asset_id = ? AND cloud_connection_id = ? AND cloud_file_id = ?')
+  const ins = d.prepare(`INSERT INTO assets (group_key, dir, name, kind, original_path, sidecars, size_original, size_total,
+      taken_at, mtime, imported_at, subtypes, quality, tech, meta_done, thumb_done, local_present, cloud_state)
+    VALUES (?, ?, ?, ?, ?, '[]', ?, ?, 0, 0, ?, '', '[]', '{}', 1, 0, 0, 'cloud_only')`)
+  const link = d.prepare('UPDATE cloud_asset_sources SET asset_id = ? WHERE asset_id = ? AND cloud_connection_id = ? AND cloud_file_id = ?')
+  let n = 0
+  for (const r of rows) {
+    if (r.role !== 'primary') {
+      del.run(r.asset_id, r.cid, r.fid)
+      continue
+    }
+    const name = r.remote_path.split('/').pop() || 'photo'
+    const kind = /\.(mov|mp4|m4v|avi|mkv)$/i.test(name) ? 'video' : 'photo'
+    const relDir = r.remote_path.includes('/') ? r.remote_path.slice(0, r.remote_path.lastIndexOf('/')) : ''
+    const dir = ['Google Drive', r.root_folder_path.replace(/^\/+|\/+$/g, ''), relDir].filter(Boolean).join('/')
+    const key = `cloud:${r.cid}:${r.fid}`
+    const existing = d.prepare('SELECT id FROM assets WHERE group_key = ?').get(key) as { id: number } | undefined
+    if (existing && d.prepare('SELECT 1 FROM cloud_asset_sources WHERE asset_id = ? AND cloud_file_id = ?').get(existing.id, r.fid)) {
+      del.run(r.asset_id, r.cid, r.fid)
+      continue
+    }
+    const id = existing?.id ?? Number(ins.run(key, dir, name, kind, cloudPath(r.cid, r.fid), r.remote_size, r.remote_size, Date.now()).lastInsertRowid)
+    link.run(id, r.asset_id, r.cid, r.fid)
+    n++
+  }
+  return n
+}
+
+/**
+ * A file from one Drive folder must not stay attached to a photo that belongs to another folder
+ * unless the checksum says they are the same bytes. Detached files become their own library row.
+ */
+export function detachMisfiledSources(): number {
+  const d = getDb()
+  const rows = d.prepare(`SELECT s.asset_id, s.cloud_connection_id AS cid, s.cloud_file_id AS fid, s.remote_path, s.remote_size,
+      s.role, c.root_folder_path
+    FROM cloud_asset_sources s
+    JOIN assets a ON a.id = s.asset_id
+    JOIN cloud_connections c ON c.id = s.cloud_connection_id
+    WHERE a.group_key LIKE 'cloud:%'
+      AND a.group_key NOT LIKE 'cloud:' || s.cloud_connection_id || ':%'
+      AND (s.remote_md5 IS NULL OR a.local_md5 IS NULL OR a.local_md5 = '' OR s.remote_md5 != a.local_md5)`).all() as unknown as SourceMove[]
+  if (!rows.length) return 0
+  return tx(() => rehomeSources(rows))
 }

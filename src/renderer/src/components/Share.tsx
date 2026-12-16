@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronRight, Copy, Download, FolderOpen, Images, Link2, Plus, Settings2, Share, Play, AppWindow, Send } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Download, FolderOpen, Images, Link2, Plus, Settings2, Share, Play, AppWindow, Send, X } from 'lucide-react'
 import blipIcon from '../assets/blip.png'
 import whatsappIcon from '../assets/whatsapp.png'
 import { api, thumbUrl } from '../api'
 import { albumSubmenu, exportAssets, slideshow } from '../actions'
-import { getState, setState, toast, updateSettings, useStore } from '../store'
+import { clearSettingsMemory, getState, setState, settingsMemory, toast, updateSettings, useStore } from '../store'
 import type { ShareDestination } from '../types'
 import { plural } from '../util'
 import { Segmented, Switch } from './Controls'
@@ -213,7 +213,7 @@ const KIND_LABEL: Record<string, string> = {
 }
 
 /** Share connections: built-ins can be turned off; apps and folders can be added for future targets. */
-export function ConnectionsSheet() {
+export function ConnectionsSheet({ fromSettings = false }: { fromSettings?: boolean }) {
   const [list, setList] = useState<import('../types').ShareConnection[] | null>(null)
   useEffect(() => {
     api.shareConnections().then(setList)
@@ -236,10 +236,21 @@ export function ConnectionsSheet() {
     next.splice(Math.max(0, Math.min(next.length, i + d)), 0, x)
     save(next)
   }
+  const back = () => {
+    const mem = settingsMemory()
+    if (fromSettings) setState({ sheet: { kind: 'settings', page: mem?.page ?? 'sharing' } })
+    else setState({ sheet: null })
+  }
   return (
-    <div className="sheet-backdrop" onMouseDown={(e) => e.target === e.currentTarget && setState({ sheet: null })}>
+    <div className="sheet-backdrop" onMouseDown={(e) => e.target === e.currentTarget && back()}>
       <div className="sheet" style={{ width: 560 }}>
-        <h2>Share Connections</h2>
+        <div className="sheet-head balanced">
+          {fromSettings ? (
+            <button type="button" className="sheet-back" onClick={back}><ChevronLeft size={16} /> Settings</button>
+          ) : <span />}
+          <h2>Share Connections</h2>
+          <button type="button" className="sheet-close" title="Close" onClick={() => { clearSettingsMemory(); setState({ sheet: null }) }}><X size={15} /></button>
+        </div>
         <p className="lead">
           Choose what appears in the Share sheet. Blip recipients come from the Blip app; the Windows share sheet reaches
           Nearby Share, Phone Link, Mail and any installed app that accepts photos. Add an app or a folder (OneDrive, a phone sync folder) to
@@ -260,11 +271,16 @@ export function ConnectionsSheet() {
                   </label>
                 )}
               </div>
-              <button className="tb-btn" title="Move up" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
-              <button className="tb-btn" title="Move down" disabled={i === list!.length - 1} onClick={() => move(i, 1)}>↓</button>
-              {(c.kind === 'app' || c.kind === 'folder') && (
-                <button className="tb-btn" title="Remove" onClick={() => save(list!.filter((x) => x.id !== c.id))}>✕</button>
-              )}
+              <div className="conn-tools" role="group" aria-label="Reorder">
+                <button type="button" title="Move up" disabled={i === 0} onClick={() => move(i, -1)}><ChevronUp size={14} /></button>
+                <button type="button" title="Move down" disabled={i === list!.length - 1} onClick={() => move(i, 1)}><ChevronDown size={14} /></button>
+                {(c.kind === 'app' || c.kind === 'folder') && (
+                  <>
+                    <span className="sep" />
+                    <button type="button" className="danger" title="Remove" onClick={() => save(list!.filter((x) => x.id !== c.id))}><X size={13} /></button>
+                  </>
+                )}
+              </div>
               <Switch on={c.enabled} onChange={(v) => save(list!.map((x) => (x.id === c.id ? { ...x, enabled: v } : x)))} />
             </div>
           ))}
@@ -272,7 +288,7 @@ export function ConnectionsSheet() {
         <div className="actions">
           <button className="btn" onClick={() => add('app')}><AppWindow size={14} style={{ verticalAlign: -2 }} /> Add App…</button>
           <button className="btn" style={{ marginRight: 'auto' }} onClick={() => add('folder')}><Link2 size={14} style={{ verticalAlign: -2 }} /> Add Folder…</button>
-          <button className="btn primary" onClick={() => setState({ sheet: null })}>Done</button>
+          <button className="btn primary" onClick={back}>{fromSettings ? 'Back' : 'Done'}</button>
         </div>
       </div>
     </div>

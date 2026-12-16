@@ -13,11 +13,12 @@ import type { AssetDetail, GridAsset } from '../types'
 import { clamp, formatDayLong, formatDuration, formatTime } from '../util'
 import { Slider, Spinner } from './Controls'
 import { BounceIcon, LiveIcon, LongExposureIcon, LoopIcon, PortraitIcon } from './Icons'
-import { InfoPanel, QualityTags, invalidateDetail, useDetail } from './InfoPanel'
+import { InfoPanel, QualityTags, tagClass, invalidateDetail, useDetail } from './InfoPanel'
 import { openMenu } from './Menu'
 import { sourceTitle, TrafficLights } from './TitleBar'
 import { useDownloadProgress } from '../cloud/transfers'
 import { PlaceTags, placeOf } from './cloud/PlaceTags'
+import { visibleQuality } from '../../../shared/qualityTags'
 import { cloud } from '../cloud/client'
 type LiveStyle = 'live' | 'loop' | 'bounce' | 'longexposure' | 'off'
 
@@ -529,7 +530,6 @@ function Stage({ a, d, showOriginal, liveStyle, chrome, fullscreen, intro, outro
             ref={setVideoEl}
             className="layer"
             src={videoSrc}
-            poster={previewUrl(a.id)}
             autoPlay={settings?.autoplayVideos ?? true}
             playsInline
             preload="auto"
@@ -667,10 +667,6 @@ function ChipRow({
           Portrait{edited?.on ? ` · ƒ${edited.aperture.toFixed(1)}` : ''}
         </button>
       )}
-      {d?.quality.map((q) => (
-        <span key={q} className={`qtag${q === 'HDR' ? ' hdr' : q === 'Dolby Vision' ? ' dv' : q === 'ProRAW' || q === '4K' || q === '48 MP' ? ' accent' : ''}`}>{q}</span>
-      ))}
-      <PlaceTags {...placeOf(a)} drop="down" localPath={d?.files.find((f) => f.role.startsWith('Original') && !f.missing)?.path ?? (d?.original_path?.startsWith('cloud:') ? '' : d?.original_path)} />
     </div>
   )
 }
@@ -830,7 +826,7 @@ export function Viewer() {
 
   return (
     <div
-      className={`viewer${chrome ? '' : ' immersive'}${closing || fading ? ' closing' : ''}${intro ? ' zoom-in' : ''}`}
+      className={`viewer${chrome ? '' : ' immersive'}${fullscreen ? ' fullscreen' : ''}${closing || fading ? ' closing' : ''}${intro ? ' zoom-in' : ''}`}
       onMouseDown={(e) => e.stopPropagation()}
       onMouseMove={poke}
     >
@@ -954,18 +950,18 @@ export function Viewer() {
           />
         </div>
         <div className="quality">
-          {d && (
-            <QualityTags
-              d={d}
-              extra={
-                <PlaceTags
-                  {...placeOf(a)}
-                  localPath={d.files.find((f) => f.role.startsWith('Original') && !f.missing)?.path ?? (d.original_path.startsWith('cloud:') ? '' : d.original_path)}
-                />
-              }
-            />
+          <PlaceTags
+            {...placeOf(a)}
+            drop="up"
+            localPath={d?.files.find((f) => f.role.startsWith('Original') && !f.missing)?.path ?? (d?.original_path?.startsWith('cloud:') ? '' : d?.original_path)}
+          />
+          {d ? <QualityTags d={d} /> : (
+            <div className="qtags">
+              {visibleQuality({ quality: [], name: a.name, kind: a.video ? 'video' : 'photo', width: a.w, height: a.h, subtypes: a.sub }).map((q) => (
+                <span key={q} className={`qtag${tagClass(q)}`}>{q}</span>
+              ))}
+            </div>
           )}
-          {!d && <PlaceTags {...placeOf(a)} />}
         </div>
       </div>
       {!a.video && (

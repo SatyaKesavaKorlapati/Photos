@@ -2,6 +2,7 @@
 
 export const CLOUD = {
   connect: 'cloud:connect',
+  addFolder: 'cloud:addFolder',
   finishConnect: 'cloud:finishConnect',
   listConnections: 'cloud:listConnections',
   removeConnection: 'cloud:removeConnection',
@@ -148,8 +149,12 @@ export interface CacheStats {
 }
 
 export interface QuotaState {
-  usedToday: number
-  ceiling: number
+  /** Quota units spent in the current rolling minute. */
+  usedMinute: number
+  /** Google's per-minute limit for one user of this project: 325,000 units. */
+  perMinute: number
+  /** Google's per-minute limit for the whole Cloud project: 1,000,000 units. */
+  perMinuteProject: number
   conserveMode: boolean
   blocked: boolean
 }

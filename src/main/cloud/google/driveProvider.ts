@@ -9,7 +9,7 @@ import { ABOUT_FIELDS, CHANGE_FIELDS, FILE_FIELDS, FOLDER_FIELDS, FOLDER_MIME, L
 import type { DriveAbout, DriveChangeList, DriveFile, DriveList } from './driveTypes'
 import type { AccountInfo, CloudProvider, DownloadOptions, ListTreeOptions, RangeStream, RemoteFile, RemoteFolder } from '../provider'
 import type { GoogleAuth } from './oauth'
-import type { QuotaGovernor } from '../quota'
+import { driveQuotaUnits, type QuotaGovernor } from '../quota'
 import type { QuotaState } from '../../../shared/cloudContract'
 
 const API = 'https://www.googleapis.com/drive/v3'
@@ -55,7 +55,7 @@ export class GoogleDriveProvider implements CloudProvider {
 
   /** One authorised Drive request. A 401 forces a single token refresh and repeats the same request. */
   private async send(url: string, r: Req = {}, retried = false): Promise<Response> {
-    await this.governor.acquire(1, r.foreground)
+    await this.governor.acquire(driveQuotaUnits(url, r.method, r.query), r.foreground)
     const token = await this.auth.getAccessToken()
     const u = new URL(url)
     for (const [k, v] of Object.entries(r.query ?? {})) u.searchParams.set(k, v)

@@ -1,5 +1,5 @@
 import type {
-  Album, AssetDetail, FolderEntry, GridAsset, ImportEntry, ImportProgress, Settings, Suggestion, ThumbProgress
+  Album, AssetDetail, DriveGroup, FolderEntry, GridAsset, ImportEntry, ImportProgress, Settings, Suggestion, ThumbProgress
 } from './types'
 import type { ExportOptions, ExportProgress, ShareConnection, ShareDestination } from './types'
 import type { EditRecipe } from '../../shared/edits'
@@ -9,6 +9,7 @@ interface Api {
   list(source: string): Promise<GridAsset[]>
   counts(): Promise<Record<string, number> & { importing: boolean; thumbs: ThumbProgress }>
   folders(): Promise<FolderEntry[]>
+  driveGroups(): Promise<DriveGroup[]>
   imports(): Promise<ImportEntry[]>
   suggest(q: string): Promise<Suggestion[]>
   detail(id: number): Promise<AssetDetail>

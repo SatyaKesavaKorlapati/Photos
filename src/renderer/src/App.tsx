@@ -18,6 +18,7 @@ import { MenuLayer, openMenu } from './components/Menu'
 import { AlbumsPage, EmptyLibrary, HiddenLock, ImportsPage } from './components/Pages'
 import { SheetLayer } from './components/Sheets'
 import { disarmPeek, Sidebar, SidebarPeek } from './components/Sidebar'
+import { useCloud } from './cloud/client'
 import { startPick, Toolbar, TrafficLights } from './components/TitleBar'
 import { Viewer } from './components/Viewer'
 import { Editor } from './editor/Editor'
@@ -212,8 +213,17 @@ export default function App() {
   const assets = useStore((s) => s.assets)
   const source = useStore((s) => s.source)
   const fullscreen = useStore((s) => s.fullscreen)
+  const cloudReady = useCloud((s) => s.ready)
+  const driveIds = useCloud((s) => s.connections.map((c) => c.id).join(','))
   const [range, setRange] = useState<[number, number] | null>(null)
   const [dropping, setDropping] = useState(false)
+
+  useEffect(() => {
+    if (!cloudReady || !source.startsWith('drive:')) return
+    const id = Number(source.slice(6).split(':')[0])
+    const live = driveIds.split(',').filter(Boolean)
+    if (!live.includes(String(id))) navigate('library')
+  }, [cloudReady, source, driveIds])
 
   useEffect(() => {
     api.getSettings().then((s) => {
@@ -286,7 +296,10 @@ export default function App() {
       if (ctrl && !e.shiftKey && e.key.toLowerCase() === 'n') { e.preventDefault(); runCommand(e.altKey ? 'new-folder' : 'new-album') }
       if (ctrl && e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); runCommand('toggle-sidebar') }
       if (ctrl && e.key === ',') { e.preventDefault(); setState({ sheet: { kind: 'settings' } }) }
-      if (ctrl && e.key === '/') { e.preventDefault(); setState({ sheet: { kind: 'shortcuts' } }) }
+      if (ctrl && e.key === '/') {
+        e.preventDefault()
+        setState({ sheet: { kind: 'shortcuts', fromSettings: getState().sheet?.kind === 'settings' } })
+      }
       if (e.key === 'F11') { e.preventDefault(); api.win.fullscreen() }
       if (ctrl && e.shiftKey && e.key.toLowerCase() === 'e') {
         e.preventDefault()

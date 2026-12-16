@@ -1,10 +1,17 @@
-import { mkdir, rename, stat, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { createWriteStream, existsSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import sharp from 'sharp'
 import { getDb } from '../db'
 import { CloudError, toCloudError } from '../cloud/errors'
+import { parseCloudPath } from '../cloud/paths'
 import { sourcesFor, type SourceRow } from '../cloud/sources'
 import type { CloudProvider, RemoteFile } from '../cloud/provider'
+import { cachePath, getCacheRoot } from '../render'
+import { ffmpeg } from '../tools'
 
 export interface ThumbDeps {
   provider(connectionId: number): CloudProvider
@@ -70,7 +77,57 @@ async function fetchFrom(src: SourceRow): Promise<Buffer> {
   }
 }
 
-/** Writes the 512px thumbnail of a cloud asset into the permanent thumbnail cache. Zero original bytes are fetched. */
+/**
+ * Drive's own thumbnail for a video is often a cover still from a different picture.
+ * A poster has to be a frame of the file that actually plays.
+ */
+async function frameOf(src: SourceRow, assetId: number): Promise<Buffer> {
+  const provider = deps!.provider(src.connectionId)
+  const tmp = join(tmpdir(), `photos-poster-${assetId}-${Date.now()}.mp4`)
+  const jpg = `${tmp}.jpg`
+  const save = async (end: number | null): Promise<void> => {
+    const r = await provider.streamRange(src.fileId, 0, end)
+    try {
+      await pipeline(Readable.fromWeb(r.stream as import('node:stream/web').ReadableStream), createWriteStream(tmp))
+    } finally {
+      r.cancel()
+    }
+  }
+  const snap = async (): Promise<void> => {
+    await ffmpeg(['-y', '-ss', '0.2', '-i', tmp, '-frames:v', '1', '-vf', 'scale=512:512:force_original_aspect_ratio=decrease', '-q:v', '3', jpg])
+  }
+  try {
+    await save(6 * 1024 * 1024 - 1)
+    try {
+      await snap()
+    } catch {
+      await rm(tmp, { force: true })
+      await save(null)
+      await snap()
+    }
+    return await readFile(jpg)
+  } finally {
+    await rm(tmp, { force: true }).catch(() => undefined)
+    await rm(jpg, { force: true }).catch(() => undefined)
+  }
+}
+
+/** Drops video posters that were saved from Drive's cover image, once. The next view stores a real frame. */
+export function dropStaleVideoPosters(): void {
+  if (!deps || !getCacheRoot()) return
+  const marker = join(getCacheRoot(), 'video-frames-v1')
+  if (existsSync(marker)) return
+  const ids = getDb().prepare("SELECT id FROM assets WHERE kind = 'video' AND deleted_at IS NULL").all() as { id: number }[]
+  for (const { id } of ids) {
+    for (const p of [deps.thumbPath(id), cachePath('previews', id)]) {
+      try { rmSync(p) } catch { /* already gone */ }
+    }
+  }
+  getDb().prepare("UPDATE assets SET thumb_done = 0, thumb_cached = 0 WHERE kind = 'video' AND deleted_at IS NULL").run()
+  writeFileSync(marker, '1')
+}
+
+/** Writes the thumbnail of a cloud asset into the permanent cache. Videos use a real frame, not Drive's cover still. */
 export function hydrateThumb(assetId: number): Promise<string> {
   if (!deps) return Promise.reject(new CloudError('E_UNKNOWN', 'cloud thumbnails not initialised'))
   const hit = inflight.get(assetId)
@@ -85,6 +142,19 @@ export function hydrateThumb(assetId: number): Promise<string> {
     const all = sourcesFor(assetId)
     const ordered = [...all.filter((x) => x.role === 'edited'), ...all.filter((x) => x.role === 'primary')].filter((x) => THUMB_ROLES.includes(x.role))
     if (!ordered.length) throw new CloudError('E_NOT_FOUND', 'No cloud source for this item')
+    const kind = (getDb().prepare('SELECT kind, original_path FROM assets WHERE id = ?').get(assetId) as { kind: string; original_path: string } | undefined)
+    if (kind?.kind === 'video') {
+      const ref = parseCloudPath(kind.original_path)
+      const src = ordered.find((s) => s.fileId === ref?.fileId) ?? ordered.find((s) => s.role === 'primary') ?? ordered[0]
+      const raw = await slot(() => frameOf(src, assetId))
+      const jpeg = await sharp(raw, { failOn: 'none' }).rotate().resize(512, 512, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer()
+      await mkdir(dirname(out), { recursive: true })
+      const tmp = `${out}.part`
+      await writeFile(tmp, jpeg)
+      await rename(tmp, out)
+      getDb().prepare('UPDATE assets SET thumb_cached = 1, thumb_done = 1 WHERE id = ?').run(assetId)
+      return out
+    }
     let last: CloudError | null = null
     for (const src of ordered) {
       try {

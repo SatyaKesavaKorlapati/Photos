@@ -318,6 +318,6 @@ export class MockCloudProvider implements CloudProvider {
   }
 
   getQuotaState(): QuotaState {
-    return this.governor?.state() ?? { usedToday: this.calls.length, ceiling: 3000, conserveMode: false, blocked: false }
+    return this.governor?.state() ?? { usedMinute: 0, perMinute: 325_000, perMinuteProject: 1_000_000, conserveMode: false, blocked: false }
   }
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { CheckCircle2, CloudUpload, Film, History, Loader2, ShieldCheck, X } from 'lucide-react'
-import { setState, toast } from '../../store'
+import { setState, settingsMemory, toast } from '../../store'
 import { cloud, CloudUiError, onCloudEvent } from '../../cloud/client'
 import { formatBytes, formatDayLong } from '../../util'
 import type { OffloadPlan, OffloadPreset, OffloadResult } from '../../../../shared/cloudContract'
@@ -16,7 +16,10 @@ const PRESETS: { id: OffloadPreset; title: string; icon: React.ReactNode; blurb:
   { id: 'all-verified', title: 'Everything verified in the cloud', icon: <ShieldCheck size={18} />, blurb: 'Keeps only what is not backed up yet.' }
 ]
 
-const close = (): void => setState({ sheet: null })
+const close = (): void => {
+  const mem = settingsMemory()
+  setState({ sheet: mem ? { kind: 'settings', page: mem.page } : null })
+}
 
 export function OffloadWizard({ assetIds }: { assetIds?: number[] }) {
   const selection = !!assetIds?.length

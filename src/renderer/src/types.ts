@@ -49,6 +49,15 @@ export interface Album {
   coverId: number | null
 }
 
+export interface DriveGroup {
+  connectionId: number
+  path: string
+  name: string
+  label: string
+  count: number
+  children: DriveGroup[]
+}
+
 export interface FolderEntry {
   dir: string
   name: string

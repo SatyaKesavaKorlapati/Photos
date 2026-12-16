@@ -1,65 +1,66 @@
 import { describe, expect, it } from 'vitest'
-import { QuotaGovernor, localDay, type QuotaStore } from '../src/main/cloud/quota'
-import { CloudError } from '../src/main/cloud/errors'
+import { DRIVE_PER_PROJECT_PER_MINUTE, DRIVE_PER_USER_PER_MINUTE, QuotaGovernor, driveQuotaUnits } from '../src/main/cloud/quota'
 
-function harness(ceiling = 3000, start = new Date(2026, 11, 7, 12).getTime()) {
+function harness(perMinute = DRIVE_PER_USER_PER_MINUTE, start = new Date(2026, 11, 7, 12).getTime()) {
   let t = start
-  const saved = { used: 0, day: '' }
-  const store: QuotaStore = { ceiling: () => ceiling, load: () => ({ ...saved }), save: (used, day) => Object.assign(saved, { used, day }) }
   const warnings: unknown[] = []
-  const g = new QuotaGovernor(store, {
+  const g = new QuotaGovernor({
+    perMinute,
     now: () => t,
     sleep: async (ms) => { t += ms },
     onChange: (s) => warnings.push(s)
   })
-  return { g, saved, warnings, advance: (ms: number) => { t += ms }, now: () => t }
+  return { g, warnings, now: () => t }
 }
 
+describe('driveQuotaUnits', () => {
+  it('matches the published per-method costs', () => {
+    expect(driveQuotaUnits('https://www.googleapis.com/drive/v3/files', 'GET')).toBe(100)
+    expect(driveQuotaUnits('https://www.googleapis.com/drive/v3/changes', 'GET')).toBe(100)
+    expect(driveQuotaUnits('https://www.googleapis.com/drive/v3/files/abc', 'GET')).toBe(5)
+    expect(driveQuotaUnits('https://www.googleapis.com/drive/v3/files/abc', 'GET', { alt: 'media' })).toBe(200)
+    expect(driveQuotaUnits('https://www.googleapis.com/drive/v3/files/abc', 'PATCH')).toBe(50)
+    expect(driveQuotaUnits('https://www.googleapis.com/drive/v3/about', 'GET')).toBe(5)
+    expect(driveQuotaUnits('https://www.googleapis.com/drive/v3/changes/startPageToken', 'GET')).toBe(5)
+  })
+})
+
 describe('QuotaGovernor', () => {
-  it('enforces the 100-token bucket refilling at 10/s', async () => {
+  it('uses the published per-minute ceilings', () => {
     const h = harness()
-    const t0 = h.now()
-    for (let i = 0; i < 100; i++) await h.g.acquire()
-    expect(h.now()).toBe(t0)
-    await h.g.acquire()
-    expect(h.now() - t0).toBe(100)
-    for (let i = 0; i < 10; i++) await h.g.acquire()
-    expect(h.now() - t0).toBe(1100)
+    const s = h.g.state()
+    expect(s.perMinute).toBe(325_000)
+    expect(s.perMinuteProject).toBe(DRIVE_PER_PROJECT_PER_MINUTE)
+    expect(s.perMinuteProject).toBe(1_000_000)
   })
 
-  it('enters conserve mode at 80% and blocks background work at the ceiling', async () => {
-    const h = harness(10)
-    for (let i = 0; i < 8; i++) await h.g.acquire()
-    expect(h.g.state().conserveMode).toBe(true)
-    expect(h.warnings).toHaveLength(1)
-    await h.g.acquire()
-    await h.g.acquire()
-    expect(h.g.state().blocked).toBe(true)
-    await expect(h.g.acquire()).rejects.toBeInstanceOf(CloudError)
-    await expect(h.g.acquire()).rejects.toMatchObject({ code: 'E_QUOTA_EXCEEDED' })
-    await h.g.acquire(1, true)
-    expect(h.g.state().usedToday).toBe(11)
+  it('lets foreground use the last 20% and makes background work wait for the next minute', async () => {
+    const full = harness(100)
+    await full.g.acquire(80)
+    expect(full.g.state().conserveMode).toBe(true)
+    expect(full.warnings).toHaveLength(1)
+    const t0 = full.now()
+    await full.g.acquire(20, true)
+    expect(full.now()).toBe(t0)
+    expect(full.g.state().blocked).toBe(true)
+
+    const next = harness(100)
+    const start = next.now()
+    await next.g.acquire(80)
+    await next.g.acquire(5)
+    expect(next.now() - start).toBeGreaterThanOrEqual(60_000)
+    expect(next.g.state().usedMinute).toBe(5)
+    expect(next.g.state().blocked).toBe(false)
   })
 
-  it('resets at local midnight and persists the counter', async () => {
-    const h = harness(5)
-    for (let i = 0; i < 5; i++) await h.g.acquire()
-    h.g.flush()
-    expect(h.saved).toEqual({ used: 5, day: localDay(h.now()) })
-    h.advance(24 * 3600_000)
-    expect(h.g.state().usedToday).toBe(0)
-    await h.g.acquire()
-    expect(h.g.state().blocked).toBe(false)
-  })
-
-  it('paces thumbnail links by the burst limit without spending the daily budget', async () => {
+  it('paces thumbnail links without spending Drive units', async () => {
     const h = harness(5)
     const t0 = h.now()
     for (let i = 0; i < 101; i++) await h.g.pace()
     expect(h.now() - t0).toBe(100)
-    expect(h.g.state().usedToday).toBe(0)
-    for (let i = 0; i < 5; i++) await h.g.acquire()
-    expect(h.g.state().blocked).toBe(true)
+    expect(h.g.state().usedMinute).toBe(0)
+    await h.g.acquire(5)
+    expect(h.g.state().conserveMode).toBe(true)
     await h.g.pace()
   })
 })
