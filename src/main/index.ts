@@ -1,6 +1,7 @@
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, shell, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, session, shell, type MenuItemConstructorOptions } from 'electron'
+import sharp from 'sharp'
 import { execFile } from 'node:child_process'
-import { copyFile, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { openDb, getDb } from './db'
@@ -20,8 +21,8 @@ import type { EditRecipe } from '../shared/edits'
 import { connections, destinations, prepareFiles, saveConnections, shareFiles, type ShareConnection } from './share'
 import { ensureDepth } from './depth'
 import { registerCloudIpc } from './ipc/cloud'
-import { flushCatalogs, initCloud, needsCatalogFlush, onIndexed, openCloudFile, setCloudHooks, shutdownCloud, startPolling } from './cloud/service'
-import { dropStaleVideoPosters } from './services/thumbnails'
+import { adoptFullDriveGrant, flushCatalogs, initCloud, needsCatalogFlush, onIndexed, openCloudFile, setCloudHooks, shutdownCloud, startPolling } from './cloud/service'
+import { dropStaleVideoPosters, refreshStaleThumbs, repairThumbs } from './services/thumbnails'
 import { CLOUD } from '../shared/cloudContract'
 import { isCloudPath } from './cloud/paths'
 import { cachedCopy } from './services/downloader'
@@ -29,6 +30,8 @@ import { linkLocalCopies } from './services/localLink'
 import { backfillQuality } from './services/qualityBackfill'
 import { detachMisfiledSources } from './cloud/connections'
 import { repairCloudDates } from './services/cloudDates'
+import { parkAlreadyHidden, placeLibraryFiles } from './services/hideFiles'
+import { expireDeleted, relocateCloud } from './services/cloudBin'
 app.setName('Photos')
 if (process.platform === 'win32') app.setAppUserModelId('com.satyakesava.photos')
 registerSchemes()
@@ -83,9 +86,23 @@ function saveWinState(): void {
 const isMac = process.platform === 'darwin'
 let win: BrowserWindow | null = null
 let libraryDir = ''
+/** True while the user wants the window to stay full screen. Windows clears that on its own when the page reflows. */
+let fullscreenHold = false
+let fullscreenRestore = false
+
+function setAppFullScreen(on: boolean): void {
+  if (!win) return
+  fullscreenHold = on
+  if (win.isFullScreen() !== on) win.setFullScreen(on)
+  else send('window:state', { fullscreen: on })
+}
 
 function send(channel: string, payload?: unknown): void {
   win?.webContents.send(channel, payload)
+}
+
+function sweepDeleted(): void {
+  void expireDeleted(getSettings().deletedDays).then((n) => { if (n) libraryChanged() }).catch(() => undefined)
 }
 
 let changeTimer: NodeJS.Timeout | null = null
@@ -183,7 +200,26 @@ function createWindow(): void {
   win.on('maximize', () => send('window:state', { maximized: true }))
   win.on('unmaximize', () => send('window:state', { maximized: false }))
   win.on('enter-full-screen', () => send('window:state', { fullscreen: true }))
-  win.on('leave-full-screen', () => send('window:state', { fullscreen: false }))
+  win.on('leave-full-screen', () => {
+    // Windows drops fullscreen when a delete reflows the page. Put it back unless the user toggled it.
+    if (fullscreenHold && process.platform === 'win32') {
+      if (!fullscreenRestore) {
+        fullscreenRestore = true
+        setTimeout(() => { fullscreenRestore = false }, 500)
+        setImmediate(() => {
+          if (fullscreenHold && win && !win.isDestroyed() && !win.isFullScreen()) win.setFullScreen(true)
+        })
+      }
+      return
+    }
+    send('window:state', { fullscreen: false })
+  })
+  win.removeMenu()
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || input.key !== 'F11' || !win) return
+    event.preventDefault()
+    setAppFullScreen(!win.isFullScreen())
+  })
   win.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url)
     return { action: 'deny' }
@@ -291,8 +327,12 @@ function registerIpc(): void {
   ipcMain.handle('library:imports', () => listImports())
   ipcMain.handle('library:suggest', (_e, q: string) => suggest(q))
   ipcMain.handle('asset:detail', (_e, id: number) => assetDetail(id))
-  ipcMain.handle('asset:update', (_e, ids: number[], patch) => {
+  ipcMain.handle('asset:update', async (_e, ids: number[], patch) => {
     updateAssets(ids, patch)
+    if (patch?.hidden !== undefined || patch?.deleted !== undefined) {
+      await placeLibraryFiles(ids).catch(() => undefined)
+      await relocateCloud(ids).catch(() => undefined)
+    }
     libraryChanged()
   })
   ipcMain.handle('asset:text', (_e, id: number, field: 'title' | 'caption' | 'keywords', value: string) => setText(id, field, value))
@@ -307,8 +347,11 @@ function registerIpc(): void {
   ipcMain.handle('asset:open', (_e, path: string) => (isCloudPath(path) ? openCloudFile(path) : shell.openPath(path)))
   ipcMain.handle('asset:copy', async (_e, id: number) => {
     const p = await ensurePreview(id)
-    const png = nativeImage.createFromPath(p).toPNG()
-    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })])
+    const raw = await readFile(p)
+    let img = nativeImage.createFromBuffer(raw)
+    if (img.isEmpty()) img = nativeImage.createFromBuffer(await sharp(raw).rotate().png().toBuffer())
+    if (img.isEmpty()) throw new Error('Could not read this photo')
+    clipboard.writeImage(img)
   })
   ipcMain.handle('asset:export', async (_e, ids: number[], mode: 'original' | 'current') => {
     const r = await dialog.showOpenDialog(win!, {
@@ -372,6 +415,10 @@ function registerIpc(): void {
     e.sender.startDrag({ file: files[0], files, icon })
   })
   ipcMain.handle('asset:depth', (_e, id: number) => ensureDepth(id).catch(() => null))
+  ipcMain.handle('thumbs:repair', () => {
+    refreshStaleThumbs((id) => send('thumb:ready', id))
+    return repairThumbs()
+  })
   ipcMain.handle('cache:size', () => dirSize(join(libraryDir, 'Cache')))
   ipcMain.handle('cache:clear', async (_e, what: 'previews' | 'all') => {
     const root = join(libraryDir, 'Cache')
@@ -439,6 +486,7 @@ function registerIpc(): void {
     const s = setSettings(patch)
     applyTheme(s)
     if (patch.backgroundThumbs) kickThumbs()
+    if (patch.deletedDays !== undefined) sweepDeleted()
     return s
   })
   ipcMain.handle('settings:reset', () => {
@@ -451,12 +499,16 @@ function registerIpc(): void {
 
   ipcMain.on('window:minimize', () => win?.minimize())
   ipcMain.on('window:maximize', () => (win?.isMaximized() ? win.unmaximize() : win?.maximize()))
-  ipcMain.on('window:fullscreen', (_e, on?: boolean) => win?.setFullScreen(on ?? !win.isFullScreen()))
+  ipcMain.on('window:fullscreen', (_e, on?: boolean) => {
+    if (!win) return
+    setAppFullScreen(on ?? !win.isFullScreen())
+  })
   ipcMain.handle('window:isFullscreen', () => !!win?.isFullScreen())
   ipcMain.on('window:close', () => win?.close())
 }
 
 app.whenReady().then(async () => {
+  process.env.PHOTOS_USER_DATA = app.getPath('userData')
   libraryDir = process.env.PHOTOS_LIBRARY ?? join(app.getPath('userData'), 'Library')
   openDb(libraryDir)
   setCacheRoot(join(libraryDir, 'Cache'))
@@ -465,6 +517,7 @@ app.whenReady().then(async () => {
   handleMediaProtocol()
   registerIpc()
   initCloud((ev) => send(CLOUD.event, ev))
+  await adoptFullDriveGrant().catch(() => undefined)
   dropStaleVideoPosters()
   setCloudHooks({ libraryChanged, appActive: () => !!win && win.isVisible() && !win.isMinimized() })
   backfillQuality()
@@ -477,11 +530,25 @@ app.whenReady().then(async () => {
     libraryChanged()
     void processMetadata().then(() => libraryChanged())
   }).catch(() => undefined)
+  void parkAlreadyHidden().then((n) => { if (n) libraryChanged() }).catch(() => undefined)
+  void (async () => {
+    const ids = (getDb().prepare('SELECT id FROM assets WHERE deleted_at IS NOT NULL OR hidden = 1').all() as { id: number }[]).map((r) => r.id)
+    if (!ids.length) return
+    await placeLibraryFiles(ids)
+    await relocateCloud(ids)
+    libraryChanged()
+  })().catch(() => undefined)
+  sweepDeleted()
+  setInterval(sweepDeleted, 60 * 60 * 1000)
   registerCloudIpc({ libraryChanged })
   startPolling()
   cloudReady = true
   buildMenu()
+  await session.defaultSession.clearCache()
   createWindow()
+  win?.webContents.once('did-finish-load', () => {
+    refreshStaleThumbs((id) => send('thumb:ready', id))
+  })
   const launched = incomingFiles(process.argv)
   if (launched.length) win?.webContents.once('did-finish-load', () => send('open:files', launched))
 

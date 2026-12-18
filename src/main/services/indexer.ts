@@ -3,7 +3,7 @@ import { getDb, tx } from '../db'
 import { CloudError, toCloudError } from '../cloud/errors'
 import { cloudPath } from '../cloud/paths'
 import { derivedQuality, formatLabel } from '../../shared/qualityTags'
-import { classify, groupKey, pairRemote, relDirOf, type RemoteGroup, type SourceRole } from '../util/livePhoto'
+import { classify, groupKey, isPrivateLibraryPath, pairRemote, relDirOf, type RemoteGroup, type SourceRole } from '../util/livePhoto'
 import { stemKey } from '../scan'
 import { bestCaptureTime } from '../util/captureTime'
 import type { CloudProvider, RemoteFile } from '../cloud/provider'
@@ -83,13 +83,19 @@ export class Indexer {
         this.progress.mode = 'full'
         pageToken = await this.provider.getStartPageToken()
         const files: RemoteFile[] = []
+        const parked: RemoteFile[] = []
         for await (const page of this.provider.listTree(this.conn.root_folder_id, { signal: this.opts.signal })) {
-          for (const f of page) if (!f.isFolder && f.md5 && classify(f.name)) files.push(f)
+          for (const f of page) {
+            if (f.isFolder || !f.md5 || !classify(f.name)) continue
+            if (isPrivateLibraryPath(f.relativePath)) parked.push(f)
+            else files.push(f)
+          }
           this.opts.onFiles?.(page)
           track()
           this.emit({ scanned: this.progress.scanned + page.length })
         }
         this.emit({ phase: 'matching' })
+        this.noteParked(m, parked)
         await this.applyGroups(m, pairRemote(files))
         this.sweep(m, (fileId) => !m.seen.has(fileId))
       } else {
@@ -104,6 +110,27 @@ export class Indexer {
       this.emit({ phase: 'error', error: ce.message, errorCode: ce.code })
       throw ce
     }
+  }
+
+  /** A file inside `.photos-hidden` stays linked and hidden. It is not a new library item. */
+  private noteParked(m: Matcher, files: RemoteFile[]): void {
+    if (!files.length) return
+    const d = getDb()
+    const pathUp = d.prepare('UPDATE cloud_asset_sources SET remote_path = ? WHERE cloud_connection_id = ? AND cloud_file_id = ?')
+    const hide = d.prepare('UPDATE assets SET hidden = 1 WHERE id = ?')
+    tx(() => {
+      for (const f of files) {
+        m.seen.add(f.fileId)
+        const src = m.sources.get(f.fileId)
+        if (!src) continue
+        pathUp.run(f.relativePath, this.conn.id, f.fileId)
+        if (f.relativePath.split('/').some((s) => s.toLowerCase() === '.photos-deleted')) {
+          d.prepare('UPDATE assets SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ?').run(Date.now(), src.assetId)
+        } else hide.run(src.assetId)
+        m.sources.set(f.fileId, { ...src, path: f.relativePath })
+        this.touched.add(src.assetId)
+      }
+    })
   }
 
   private async applyGroups(m: Matcher, groups: RemoteGroup[]): Promise<void> {
@@ -287,8 +314,10 @@ export class Indexer {
       if (!f.md5 || !classify(f.name)) continue
       if (!dirs.has(f.parentId)) dirs.set(f.parentId, await this.provider.resolveRelativePath(f.parentId, this.conn.root_folder_id))
       const dir = dirs.get(f.parentId)
-      if (dir === null || dir === undefined || dir.split('/').some((s) => s.startsWith('.photosapp'))) {
-        if (m.sources.has(f.fileId)) removed.add(f.fileId)
+      if (dir === null || dir === undefined || isPrivateLibraryPath(dir)) {
+        if (dir && isPrivateLibraryPath(dir) && m.sources.has(f.fileId)) {
+          this.noteParked(m, [{ ...f, relativePath: `${dir}/${f.name}` }])
+        } else if (m.sources.has(f.fileId)) removed.add(f.fileId)
         continue
       }
       removed.delete(f.fileId)

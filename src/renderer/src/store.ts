@@ -61,6 +61,8 @@ export type Sheet =
 
 export interface Toast { id: number; text: string; action?: { label: string; run: () => void } }
 
+export type PhotoSort = 'oldest' | 'newest' | 'name'
+
 export interface State {
   source: string
   view: LibraryView
@@ -68,6 +70,8 @@ export interface State {
   filter: ShowFilter
   /** Where a photo lives: this computer, a Drive account, or both. */
   where: string
+  /** Grid order. Oldest matches the library query, so it does not reshuffle. */
+  sort: PhotoSort
   assets: GridAsset[]
   assetsSource: string
   loading: boolean
@@ -93,6 +97,10 @@ export interface State {
   slideshow: { ids: number[]; title: string; subtitle?: string } | null
   maximized: boolean
   fullscreen: boolean
+  /** Bumped by Fix thumbnails so the grid asks for each picture again. */
+  thumbFix: number
+  /** Per-photo bump after a thumbnail is fetched again for the file on screen. */
+  thumbRev: Record<number, number>
   version: number
   selectMode: boolean
   editor: { id: number; tab?: 'adjust' | 'filters' | 'crop' | 'video' | 'portrait' } | null
@@ -110,6 +118,7 @@ let state: State = {
   zoom: 5,
   filter: 'all',
   where: 'all',
+  sort: 'oldest',
   assets: [],
   assetsSource: '',
   loading: true,
@@ -135,6 +144,8 @@ let state: State = {
   slideshow: null,
   maximized: false,
   fullscreen: false,
+  thumbFix: 0,
+  thumbRev: {},
   version: 0,
   selectMode: false,
   editor: null,
@@ -236,7 +247,15 @@ export function updateSettings(patch: Partial<Settings>): void {
 const onDevice = (a: GridAsset): boolean => a.cs !== 'cloud' && a.cs !== 'missing'
 const inDrive = (a: GridAsset): boolean => a.cs === 'cloud' || a.cs === 'synced' || a.cs === 'pinned' || a.cs === 'conflict'
 
-export function applyFilter(items: GridAsset[], filter: ShowFilter, where = 'all'): GridAsset[] {
+function sortItems(items: GridAsset[], sort: PhotoSort): GridAsset[] {
+  if (sort === 'oldest') return items
+  const out = items.slice()
+  if (sort === 'newest') out.sort((a, b) => b.t - a.t || b.id - a.id)
+  else out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) || a.t - b.t)
+  return out
+}
+
+export function applyFilter(items: GridAsset[], filter: ShowFilter, where = 'all', sort: PhotoSort = 'oldest'): GridAsset[] {
   let out: GridAsset[]
   switch (filter) {
     case 'favorites': out = items.filter((a) => a.fav); break
@@ -245,15 +264,18 @@ export function applyFilter(items: GridAsset[], filter: ShowFilter, where = 'all
     case 'videos': out = items.filter((a) => a.video); break
     default: out = items
   }
-  if (where === 'local') return out.filter(onDevice)
-  if (where === 'device') return out.filter((a) => !a.cs)
-  if (where === 'cloud') return out.filter(inDrive)
-  if (where === 'cloudonly') return out.filter((a) => a.cs === 'cloud')
-  if (where.startsWith('acct:')) {
+  if (where === 'local') out = out.filter(onDevice)
+  else if (where === 'device') out = out.filter((a) => !a.cs)
+  else if (where === 'cloud') out = out.filter(inDrive)
+  else if (where === 'cloudonly') out = out.filter((a) => a.cs === 'cloud')
+  else if (where.startsWith('lib:')) {
+    const id = where.slice(4)
+    out = out.filter((a) => (a.libs || '').split(',').includes(id))
+  } else if (where.startsWith('acct:')) {
     const email = where.slice(5)
-    return out.filter((a) => a.drive.split(' · ').includes(email))
+    out = out.filter((a) => a.drive.split(' · ').includes(email))
   }
-  return out
+  return sortItems(out, sort)
 }
 
 export function openViewer(ids: number[], id: number, source: string, origin?: DOMRect): void {

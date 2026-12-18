@@ -14,3 +14,4 @@ export const FOLDER_MIME = 'application/vnd.google-apps.folder'
 
 export const SCOPE_READONLY = 'https://www.googleapis.com/auth/drive.readonly'
 export const SCOPE_FILE = 'https://www.googleapis.com/auth/drive.file'
+export const SCOPE_FULL = 'https://www.googleapis.com/auth/drive'

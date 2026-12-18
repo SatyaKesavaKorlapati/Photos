@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { EyeOff, Heart, Plus, Share, Trash2, Undo2 } from 'lucide-react'
-import { api, previewUrl } from './api'
+import { api, bumpEditVersion, previewUrl } from './api'
 import {
   albumSubmenu, draggedIds, exportAssets, hide, openEditor, promptNewAlbum, purge, restore, rotate, toggleFavorite, trash
 } from './actions'
@@ -88,7 +88,7 @@ function SelectBar() {
       )}
       <div className="sb-label">
         <b>{label}</b>
-        <button className="link" onClick={() => setState({ selection: n === assets.length ? new Set() : new Set(applyFilter(assets, getState().filter, getState().where).map((a) => a.id)) })}>
+        <button className="link" onClick={() => setState({ selection: n === assets.length ? new Set() : new Set(applyFilter(assets, getState().filter, getState().where, getState().sort).map((a) => a.id)) })}>
           {n === assets.length && n ? 'Deselect All' : 'Select All'}
         </button>
       </div>
@@ -112,11 +112,12 @@ function Content({ onRange, range }: { onRange: (r: [number, number] | null) => 
   const assetsSource = useStore((s) => s.assetsSource)
   const filter = useStore((s) => s.filter)
   const where = useStore((s) => s.where)
+  const sort = useStore((s) => s.sort)
   const loading = useStore((s) => s.loading)
   const counts = useStore((s) => s.counts)
   const hiddenUnlocked = useStore((s) => s.hiddenUnlocked)
   const locked = useStore((s) => !!s.settings?.hiddenLocked)
-  const items = useMemo(() => applyFilter(assets, filter, where), [assets, filter, where])
+  const items = useMemo(() => applyFilter(assets, filter, where, sort), [assets, filter, where, sort])
 
   if (source === 'memories') return <Memories />
   if (source === 'albums') return <AlbumsPage />
@@ -130,7 +131,7 @@ function Content({ onRange, range }: { onRange: (r: [number, number] | null) => 
       <>
         {view === 'all' ? (
           <>
-            <PhotoGrid key="lib-all" items={items} scrollToEnd onVisibleRange={onRange} />
+            <PhotoGrid key="lib-all" items={items} scrollToEnd={sort === 'oldest'} onVisibleRange={onRange} />
             <FloatHeader range={range} />
           </>
         ) : (
@@ -155,7 +156,7 @@ function Content({ onRange, range }: { onRange: (r: [number, number] | null) => 
       </div>
     </div>
   )
-  return <PhotoGrid key={source} items={items} scrollToEnd={!source.startsWith('search:') && source !== 'duplicates'} emptyText={empty} onVisibleRange={onRange} />
+  return <PhotoGrid key={source} items={items} scrollToEnd={sort === 'oldest' && !source.startsWith('search:') && source !== 'duplicates'} emptyText={empty} onVisibleRange={onRange} />
 }
 
 function writeGlass(root: HTMLElement, gi: number, dark: boolean, suffix: '' | '-panel') {
@@ -196,8 +197,27 @@ function applyTheme(appearance: string, reduce: boolean, motion: boolean, chrome
   root.dataset.theme = dark ? 'dark' : 'light'
   root.dataset.reduce = String(reduce)
   root.dataset.motion = motion ? 'reduced' : 'full'
-  const gi = reduce ? 0 : Math.max(0, Math.min(1, chrome))
-  const gp = reduce ? 0 : Math.max(0, Math.min(1, panels))
+  if (reduce) {
+    const solid = dark ? '#2c2c2e' : '#f4f4f6'
+    const border = dark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.1)'
+    const pill = dark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)'
+    const pillOn = dark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(0, 0, 0, 0.08)'
+    for (const suffix of ['', '-panel'] as const) {
+      root.style.setProperty(`--gi${suffix}`, '0')
+      root.style.setProperty(`--blur${suffix}`, 'none')
+      root.style.setProperty(`--glass${suffix}`, solid)
+      root.style.setProperty(`--glass-2${suffix}`, solid)
+      root.style.setProperty(`--glass-3${suffix}`, solid)
+      root.style.setProperty(`--glass-border${suffix}`, border)
+      root.style.setProperty(`--glass-edge${suffix}`, 'transparent')
+      root.style.setProperty(`--pill${suffix}`, pill)
+      root.style.setProperty(`--pill-active${suffix}`, pillOn)
+    }
+    root.style.setProperty('--g-refract', '0')
+    return
+  }
+  const gi = Math.max(0, Math.min(1, chrome))
+  const gp = Math.max(0, Math.min(1, panels))
   writeGlass(root, gi, dark, '')
   writeGlass(root, gp, dark, '-panel')
 }
@@ -243,6 +263,10 @@ export default function App() {
       }),
       api.on('import:progress', (p) => setState({ importProgress: p })),
       api.on('thumbs:progress', (p) => setState({ thumbProgress: p })),
+      api.on('thumb:ready', (id) => {
+        bumpEditVersion(id)
+        setState((s) => ({ thumbRev: { ...s.thumbRev, [id]: (s.thumbRev[id] ?? 0) + 1 } }))
+      }),
       api.on('window:state', (p) => {
         if (p.maximized !== undefined) setState({ maximized: p.maximized })
         if (p.fullscreen !== undefined) setState({ fullscreen: p.fullscreen })

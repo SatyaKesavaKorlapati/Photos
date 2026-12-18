@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Heart, Check, ChevronUp, ChevronDown } from 'lucide-react'
 import { bounceUrl, liveUrl, previewUrl, thumbUrl } from '../api'
-import { assetMenu, beginDrag, hide, openEditor, rotate, toggleFavorite, trash, purge } from '../actions'
+import { assetMenu, beginDrag, hide, openEditor, rotate, toggleFavorite, trash, purge, undoLast } from '../actions'
 import { getState, openViewer, setState, useStore } from '../store'
 import type { GridAsset } from '../types'
 import { formatDuration } from '../util'
@@ -43,6 +43,8 @@ interface CellProps {
 const withParam = (url: string, k: string, v: string | number): string => `${url}${url.includes('?') ? '&' : '?'}${k}=${v}`
 
 const Cell = memo(function Cell({ a, size, selected, selectMode, fit, badges, autoplayLive, onDown, onEnter, onOpen, onContext, onDragStart }: CellProps) {
+  const thumbFix = useStore((s) => s.thumbFix)
+  const thumbRev = useStore((s) => s.thumbRev[a.id] ?? 0)
   const [loaded, setLoaded] = useState(false)
   const [playing, setPlaying] = useState(false)
   const [retry, setRetry] = useState(0)
@@ -52,7 +54,7 @@ const Cell = memo(function Cell({ a, size, selected, selectMode, fit, badges, au
   const downloading = useDownloading(a.id)
   const canPlay = !!a.live && a.live !== 'longexposure' && a.live !== 'off' && autoplayLive && !selectMode && !remote
   const rot = a.rot ? { transform: `rotate(${-a.rot}deg)${a.rot % 180 && fit ? ` scale(${a.h && a.w ? Math.min(a.w, a.h) / Math.max(a.w, a.h) : 1})` : ''}` } : undefined
-  const src = size * devicePixelRatio > 420 && !a.video && !remote ? previewUrl(a.id) : thumbUrl(a.id)
+  const src = size * devicePixelRatio > 420 && !a.video && !remote ? previewUrl(a.id) : thumbUrl(a.id, a.tk, thumbFix + thumbRev)
   return (
     <div
       className={`cell${selected ? ' selected' : ''}${fit ? ' fit' : ''}${selectMode ? ' selecting' : ''}`}
@@ -147,11 +149,10 @@ function Scrubber({ scroller, dateAt }: { scroller: HTMLDivElement | null; dateA
       const handle = handleRef.current
       const track = trackRef.current
       if (!handle || !track) return
-      const max = scroller.scrollHeight - scroller.clientHeight
       const trackH = track.clientHeight || 1
       const handleH = 44
-      const p = max > 0 ? scroller.scrollTop / max : 0
-      handle.style.top = `${p * (trackH - handleH)}px`
+      const p = scroller.scrollHeight > 0 ? (scroller.scrollTop + scroller.clientHeight / 2) / scroller.scrollHeight : 0
+      handle.style.top = `${Math.max(0, Math.min(1, p)) * (trackH - handleH)}px`
     }
     const on = () => {
       setVisible(true)
@@ -160,8 +161,11 @@ function Scrubber({ scroller, dateAt }: { scroller: HTMLDivElement | null; dateA
       if (!raf.current) raf.current = requestAnimationFrame(place)
     }
     scroller.addEventListener('scroll', on, { passive: true })
+    const ro = new ResizeObserver(on)
+    ro.observe(scroller)
     return () => {
       scroller.removeEventListener('scroll', on)
+      ro.disconnect()
       if (raf.current) cancelAnimationFrame(raf.current)
     }
   }, [scroller])
@@ -171,13 +175,13 @@ function Scrubber({ scroller, dateAt }: { scroller: HTMLDivElement | null; dateA
   if (max < scroller.clientHeight * 1.5) return null
   const trackH = (trackRef.current?.clientHeight ?? scroller.clientHeight - GRID_TOP - 24) || 1
   const handleH = 44
-  const p = max > 0 ? scroller.scrollTop / max : 0
-  const top = p * (trackH - handleH)
+  const p = scroller.scrollHeight > 0 ? (scroller.scrollTop + scroller.clientHeight / 2) / scroller.scrollHeight : 0
+  const top = Math.max(0, Math.min(1, p)) * (trackH - handleH)
 
   const toScroll = (clientY: number, grab: number) => {
     const r = trackRef.current!.getBoundingClientRect()
     const q = Math.max(0, Math.min(1, (clientY - r.top - grab) / (r.height - handleH)))
-    return q * max
+    return q * scroller.scrollHeight - scroller.clientHeight / 2
   }
 
   return (
@@ -321,8 +325,22 @@ export function PhotoGrid({
     return () => ro.disconnect()
   }, [])
 
-  const cols = Math.max(1, Math.round((width + GAP) / (sizeAt(zoom) + GAP)))
-  const cell = width ? (width - GAP * (cols - 1)) / cols : 0
+  const fitCols = Math.max(1, Math.round((width + GAP) / (sizeAt(zoom) + GAP)))
+  const fitCell = width ? (width - GAP * (fitCols - 1)) / fitCols : 0
+  // Growing the window (full screen) must not rewrap the grid. The photos keep their size and
+  // place; the extra room sits to the right. Shrinking, or changing the zoom, fits the width again.
+  const gridHold = useRef({ cols: 0, cell: 0, zoom, width: 0 })
+  let cols = fitCols
+  let cell = fitCell
+  if (width > 0) {
+    const grew = gridHold.current.zoom === zoom && gridHold.current.width > 0 && width > gridHold.current.width + 80
+    if (grew && gridHold.current.cols > 0) {
+      cols = gridHold.current.cols
+      cell = gridHold.current.cell
+    } else {
+      gridHold.current = { cols: fitCols, cell: fitCell, zoom, width }
+    }
+  }
   const rows = Math.ceil(items.length / cols)
 
   const virt = useVirtualizer({
@@ -335,26 +353,30 @@ export function PhotoGrid({
     scrollPaddingStart: GRID_TOP
   })
 
-  // Keep the first visible photo in place when the zoom level or the list order changes,
-  // and stay pinned to the newest photos when already scrolled to the bottom.
-  const anchorRef = useRef<number | null>(null)
+  // The photo at the top of the viewport, and how far that row sits from the top of the screen.
+  // Full screen and zoom change the column count; this puts that same row back on the same pixel
+  // instead of snapping it to the top. Hiding or deleting does not scroll at all.
+  const anchorRef = useRef<{ id: number; viewTop: number } | null>(null)
   const atBottomRef = useRef(!!scrollToEnd)
-  const prevCols = useRef(cols)
-  const prevItems = useRef(items)
+  const prevLayout = useRef({ cols, cell })
   useLayoutEffect(() => {
     virt.measure()
-    const colsChanged = prevCols.current !== cols
-    const itemsChanged = prevItems.current !== items
-    prevCols.current = cols
-    prevItems.current = items
-    if (!colsChanged && !itemsChanged) return
-    if (atBottomRef.current && scrollToEnd && rows) {
-      virt.scrollToOffset(virt.getTotalSize())
+    const colsChanged = prevLayout.current.cols !== cols
+    const cellChanged = prevLayout.current.cell !== cell
+    prevLayout.current = { cols, cell }
+    if (!colsChanged && !cellChanged) return
+    const el = parentRef.current
+    if (atBottomRef.current && scrollToEnd && rows && el) {
+      el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight)
       return
     }
-    if (anchorRef.current === null) return
-    const idx = items.findIndex((a) => a.id === anchorRef.current)
-    if (idx >= 0) virt.scrollToIndex(Math.floor(idx / cols), { align: 'start' })
+    const saved = anchorRef.current
+    if (!saved || !el || !cell) return
+    const idx = items.findIndex((a) => a.id === saved.id)
+    if (idx < 0) return
+    const contentTop = GRID_TOP + Math.floor(idx / cols) * (cell + GAP)
+    const max = Math.max(0, el.scrollHeight - el.clientHeight)
+    el.scrollTop = Math.min(max, Math.max(0, contentTop - saved.viewTop))
   }, [cols, cell, items])
 
   useEffect(() => {
@@ -390,7 +412,7 @@ export function PhotoGrid({
   const didInitialScroll = useRef<string>('')
   useEffect(() => {
     if (!rows || !cell) return
-    const key = `${source}`
+    const key = `${source}:${scrollToEnd ? 'end' : 'start'}`
     if (didInitialScroll.current === key) return
     didInitialScroll.current = key
     if (scrollTarget !== null) {
@@ -401,8 +423,8 @@ export function PhotoGrid({
         return
       }
     }
-    if (scrollToEnd) requestAnimationFrame(() => virt.scrollToOffset(virt.getTotalSize()))
-  }, [rows, cell, source, scrollTarget])
+    requestAnimationFrame(() => virt.scrollToOffset(scrollToEnd ? virt.getTotalSize() : 0))
+  }, [rows, cell, source, scrollTarget, scrollToEnd])
 
   // When the viewer closes, make sure the photo it ended on is on screen.
   const prevViewer = useRef(viewerOpen)
@@ -421,7 +443,7 @@ export function PhotoGrid({
 
   const vItems = virt.getVirtualItems()
   useThumbPrefetch(items, vItems[0]?.index ?? -1, vItems[vItems.length - 1]?.index ?? -1, cols, cell + GAP)
-  const anchorLayout = useRef({ cols, items })
+  const anchorLayout = useRef({ cols, cell, items })
   useEffect(() => {
     if (!vItems.length) {
       onVisibleRange?.(null)
@@ -431,9 +453,14 @@ export function PhotoGrid({
     const first = vItems.find((v) => v.end > top) ?? vItems[0]
     const startIdx = first.index * cols
     // Right after a relayout the scroll offset still belongs to the old layout, so it would name the wrong photo.
-    const relayout = anchorLayout.current.cols !== cols || anchorLayout.current.items !== items
-    anchorLayout.current = { cols, items }
-    if (!relayout) anchorRef.current = items[startIdx]?.id ?? null
+    const relayout = anchorLayout.current.cols !== cols || anchorLayout.current.cell !== cell || anchorLayout.current.items !== items
+    anchorLayout.current = { cols, cell, items }
+    const el = parentRef.current
+    const id = items[startIdx]?.id
+    if (!relayout && el && id != null) {
+      const contentTop = GRID_TOP + first.index * (cell + GAP)
+      anchorRef.current = { id, viewTop: contentTop - el.scrollTop }
+    }
     const viewH = parentRef.current?.clientHeight ?? 0
     const bottom = (parentRef.current?.scrollTop ?? 0) + viewH - GRID_BOTTOM
     const lastRow = [...vItems].reverse().find((v) => v.start < bottom) ?? vItems[vItems.length - 1]
@@ -566,7 +593,7 @@ export function PhotoGrid({
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement
       if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') return
-      if (getState().menu) return
+      if (getState().menu || getState().editor) return
       const s = getState()
       const ids = [...s.selection]
       const ctrl = e.ctrlKey || e.metaKey
@@ -606,15 +633,36 @@ export function PhotoGrid({
         return setState({ selectMode: !s.selectMode, selection: new Set() })
       }
       if (e.key === 'Escape') return setState({ selection: new Set(), infoOpen: false, selectMode: false })
+      if (ctrl && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        e.preventDefault()
+        return void undoLast()
+      }
       if (!ids.length) return
+      const fast = !!s.settings?.cleaningMode
+      const after = () => {
+        const last = ids[ids.length - 1]
+        const i = indexOf.get(last) ?? -1
+        const next = items[i + 1] ?? items[Math.max(0, i - 1)]
+        if (next && !ids.includes(next.id)) setState({ selection: new Set([next.id]), anchor: next.id })
+      }
       if (e.key === '.') return void toggleFavorite(ids)
       if (ctrl && e.key.toLowerCase() === 'e' && ids.length === 1) { e.preventDefault(); return openEditor(ids[0]) }
       if (ctrl && e.key.toLowerCase() === 'r') { e.preventDefault(); return void rotate(ids, e.altKey ? 90 : -90) }
       if (ctrl && e.key.toLowerCase() === 'l') { e.preventDefault(); return void hide(ids, s.source !== 'hidden') }
+      if (e.key.toLowerCase() === 'h' && !ctrl && !e.altKey && !e.shiftKey && s.source !== 'hidden') {
+        e.preventDefault()
+        after()
+        return void hide(ids, true, { quiet: fast })
+      }
+      if (e.key.toLowerCase() === 'd' && !ctrl && !e.altKey && !e.shiftKey && s.source !== 'deleted') {
+        e.preventDefault()
+        return void trash(ids, { quiet: fast }).then((ok) => ok && after())
+      }
       if (ctrl && e.key.toLowerCase() === 'i') { e.preventDefault(); return setState({ infoOpen: !s.infoOpen }) }
       if (e.key === 'Delete' || (e.key === 'Backspace' && ctrl)) {
         e.preventDefault()
-        return void (s.source === 'deleted' ? purge(ids) : trash(ids))
+        if (s.source === 'deleted') return void purge(ids)
+        return void trash(ids, { quiet: fast }).then((ok) => ok && after())
       }
     }
     window.addEventListener('keydown', onKey)

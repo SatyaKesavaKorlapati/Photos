@@ -184,6 +184,20 @@ const MIGRATIONS: { version: number; up: (d: DatabaseSync) => void }[] = [
     up: (d) => {
       if (!columnsOf(d, 'assets').has('cloud_rejected_md5')) d.exec('ALTER TABLE assets ADD COLUMN cloud_rejected_md5 TEXT')
     }
+  },
+  {
+    // Which file a cached thumbnail was made from. A Drive folder removal must not keep showing the old picture.
+    version: 4,
+    up: (d) => {
+      if (!columnsOf(d, 'assets').has('thumb_source')) d.exec('ALTER TABLE assets ADD COLUMN thumb_source TEXT')
+    }
+  },
+  {
+    // 0 means the saved thumbnail was never fetched for the file now on screen.
+    version: 5,
+    up: (d) => {
+      if (!columnsOf(d, 'assets').has('thumb_gen')) d.exec('ALTER TABLE assets ADD COLUMN thumb_gen INTEGER NOT NULL DEFAULT 0')
+    }
   }
 ]
 

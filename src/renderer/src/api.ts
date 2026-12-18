@@ -33,6 +33,7 @@ interface Api {
   startDrag(ids: number[]): void
   cacheSize(): Promise<number>
   clearCache(what: 'previews' | 'all'): Promise<number>
+  repairThumbs(): Promise<number>
   authAvailable(): Promise<boolean>
   authVerify(reason: string): Promise<'ok' | 'cancelled' | 'unavailable'>
   albums(): Promise<Album[]>
@@ -58,6 +59,7 @@ interface Api {
   on(channel: 'share:progress', fn: (p: number) => void): () => void
   on(channel: 'import:progress', fn: (p: ImportProgress) => void): () => void
   on(channel: 'thumbs:progress', fn: (p: ThumbProgress) => void): () => void
+  on(channel: 'thumb:ready', fn: (id: number) => void): () => void
   on(channel: 'window:state', fn: (p: { maximized?: boolean; fullscreen?: boolean }) => void): () => void
   on(channel: 'menu:command', fn: (cmd: string) => void): () => void
   on(channel: 'open:files', fn: (files: string[]) => void): () => void
@@ -83,7 +85,9 @@ const q = (id: number, original = false, extra = ''): string => {
   const p = [original ? 'original=1' : '', !original && ver.get(id) ? `v=${ver.get(id)}` : '', extra].filter(Boolean)
   return p.length ? `?${p.join('&')}` : ''
 }
-export const thumbUrl = (id: number): string => `media://thumb/${id}${q(id)}`
+/** Bumped whenever every on-disk thumbnail is thrown away, so the old picture cannot be shown from cache. */
+const THUMB_EPOCH = 3
+export const thumbUrl = (id: number, tk = '', fix = 0): string => `media://thumb/${id}${q(id, false, [tk ? `src=${encodeURIComponent(tk)}` : '', `e=${THUMB_EPOCH}`, fix ? `fix=${fix}` : ''].filter(Boolean).join('&'))}`
 export const previewUrl = (id: number, original = false): string => `media://preview/${id}${q(id, original)}`
 export const fullUrl = (id: number, original = false): string => `media://full/${id}${q(id, original)}`
 export const videoUrl = (id: number, original = false): string => `media://video/${id}${q(id, original)}`

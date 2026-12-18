@@ -57,6 +57,20 @@ describe('Indexer full run', () => {
     expect(row(d, 'SELECT COUNT(*) n FROM assets WHERE original_path LIKE ? OR name = ?', '%.photosapp%', 'Doc').n).toBe(0)
   })
 
+  it('leaves .photos-hidden out of the library and hides a photo that was moved there', async () => {
+    p.addFile('Photos/.photos-hidden/2024/IMG_0099.HEIC', bytes('hid'))
+    await index()
+    expect(row(d, "SELECT COUNT(*) n FROM assets WHERE name = 'IMG_0099.HEIC'").n).toBe(0)
+
+    const node = [...p.nodes.values()].find((n) => n.name === 'IMG_0003.MOV')!
+    node.parentId = p.mkdirp('Photos/.photos-hidden/2024')
+    await index()
+    expect(row(d, "SELECT hidden, cloud_state FROM assets WHERE name = 'IMG_0003.MOV'")).toEqual({ hidden: 1, cloud_state: 'cloud_only' })
+    expect(row(d, "SELECT remote_path FROM cloud_asset_sources s JOIN assets a ON a.id = s.asset_id WHERE a.name = 'IMG_0003.MOV'").remote_path)
+      .toBe('.photos-hidden/2024/IMG_0003.MOV')
+    expect(row(d, "SELECT COUNT(*) n FROM assets WHERE name = 'IMG_0099.HEIC'").n).toBe(0)
+  })
+
   it('is idempotent and marks vanished cloud-only files missing without deleting them', async () => {
     await index()
     const before = rows(d, 'SELECT id, name FROM assets ORDER BY id')

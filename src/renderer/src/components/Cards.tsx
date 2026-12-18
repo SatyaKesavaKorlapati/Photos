@@ -4,9 +4,11 @@ import { getState, setState, useStore } from '../store'
 import type { GridAsset, LibraryView } from '../types'
 import { countLabel, dayKey, groupBy, monthKey, MONTHS, MONTHS_SHORT, pickCover, WEEKDAYS, yearKey, type Group } from '../util'
 
-function CardImg({ id, big }: { id: number; big?: boolean }) {
+function CardImg({ id, tk = '', big }: { id: number; tk?: string; big?: boolean }) {
+  const thumbFix = useStore((s) => s.thumbFix)
+  const thumbRev = useStore((s) => s.thumbRev[id] ?? 0)
   const [ok, setOk] = useState(false)
-  return <img src={big ? previewUrl(id) : thumbUrl(id)} loading="lazy" decoding="async" style={{ opacity: ok ? 1 : 0 }} onLoad={() => setOk(true)} draggable={false} />
+  return <img src={big ? previewUrl(id) : thumbUrl(id, tk, thumbFix + thumbRev)} loading="lazy" decoding="async" style={{ opacity: ok ? 1 : 0 }} onLoad={() => setOk(true)} draggable={false} />
 }
 
 function YearCard({ g, onClick }: { g: Group; onClick: () => void }) {
@@ -20,11 +22,11 @@ function YearCard({ g, onClick }: { g: Group; onClick: () => void }) {
       {picks.length >= 3 ? (
         <div className="mosaic">
           {picks.map((p, i) => (
-            <div key={p.id}><CardImg id={p.id} big={i === 0} /></div>
+            <div key={p.id}><CardImg id={p.id} tk={p.tk} big={i === 0} /></div>
           ))}
         </div>
       ) : (
-        <CardImg id={picks[0]?.id ?? g.items[0].id} big />
+        <CardImg id={picks[0]?.id ?? g.items[0].id} tk={picks[0]?.tk ?? g.items[0].tk} big />
       )}
       <div className="shade" />
       <div className="ct">{g.key}</div>
@@ -38,7 +40,7 @@ function MonthCard({ g, onClick }: { g: Group; onClick: () => void }) {
   const cover = useMemo(() => pickCover(g.items), [g])
   return (
     <div className="card" style={{ aspectRatio: '16 / 10.5' }} onClick={onClick} data-key={g.key}>
-      <CardImg id={cover.id} />
+      <CardImg id={cover.id} tk={cover.tk} />
       <div className="shade" />
       <div className="ct">{MONTHS[d.getMonth()]} {d.getFullYear()}</div>
       <div className="cs">{countLabel(g.items)}</div>
@@ -51,7 +53,7 @@ function DayCard({ g, onClick }: { g: Group; onClick: () => void }) {
   const cover = useMemo(() => pickCover(g.items), [g])
   return (
     <div className="card" style={{ aspectRatio: '16 / 10.5', contentVisibility: 'auto', containIntrinsicSize: '300px 200px' }} onClick={onClick} data-key={g.key}>
-      <CardImg id={cover.id} />
+      <CardImg id={cover.id} tk={cover.tk} />
       <div className="shade" />
       <div className="ct">{d.getDate()} {MONTHS_SHORT[d.getMonth()]} {d.getFullYear()}</div>
       <div className="cs">{WEEKDAYS[d.getDay()]} · {countLabel(g.items)}</div>

@@ -281,6 +281,11 @@ export class MockCloudProvider implements CloudProvider {
     this.node(fileId).name = name
   }
 
+  async moveFile(fileId: string, newParentId: string): Promise<void> {
+    await this.call('move')
+    this.node(fileId).parentId = newParentId
+  }
+
   async deleteFile(fileId: string): Promise<void> {
     await this.call('delete')
     this.node(fileId)

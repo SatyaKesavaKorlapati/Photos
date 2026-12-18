@@ -97,6 +97,8 @@ export interface CloudProvider {
   uploadFile(localPath: string | Buffer, remoteFolderId: string, name: string, mimeType?: string): Promise<RemoteFile>
   updateFile(fileId: string, data: string | Buffer, mimeType?: string): Promise<RemoteFile>
   renameFile(fileId: string, name: string): Promise<void>
+  /** Moves a file to another folder in the same Drive. The file id stays the same. */
+  moveFile(fileId: string, newParentId: string): Promise<void>
   deleteFile(fileId: string): Promise<void>
   findChild(parentId: string, name: string): Promise<RemoteFile | null>
   listChildren(parentId: string): Promise<RemoteFile[]>

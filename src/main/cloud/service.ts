@@ -6,7 +6,8 @@ import { QuotaGovernor } from './quota'
 import { TokenStore } from './tokenStore'
 import { authorize, GoogleAuth, loadClient, revokeToken, type OAuthClient } from './google/oauth'
 import { GoogleDriveProvider } from './google/driveProvider'
-import { SCOPE_FILE, SCOPE_READONLY } from './google/fields'
+import { fullDriveAccount, fullDriveGrant } from './google/fullDrive'
+import { SCOPE_FILE, SCOPE_FULL, SCOPE_READONLY } from './google/fields'
 import { connectionRow, connectionRows, deleteConnection, insertConnection, patchConnection, setPriorities, toConnection } from './connections'
 import { getSettings, setCloudSettings } from '../settings'
 import type { AccountInfo, CloudProvider } from './provider'
@@ -265,7 +266,24 @@ export function providerFor(connectionId: number): CloudProvider {
   return p
 }
 
-const scopesFor = (catalog: boolean): string[] => (catalog ? [SCOPE_READONLY, SCOPE_FILE] : [SCOPE_READONLY])
+const scopesFor = (catalog: boolean): string[] => (catalog ? [SCOPE_FULL] : [SCOPE_READONLY])
+
+/** Keeps the full Drive sign-in on every connection for this Google account. */
+export async function adoptFullDriveGrant(): Promise<void> {
+  const userData = app.getPath('userData')
+  const grant = fullDriveGrant(userData)
+  const email = fullDriveAccount(userData)
+  if (!grant || !email) return
+  const emails = new Set(
+    connectionRows()
+      .filter((r) => r.account_email.toLowerCase() === email)
+      .map((r) => r.id)
+  )
+  for (const id of emails) {
+    await tokenStore().save(id, grant)
+    providers.delete(id)
+  }
+}
 
 /** Step 1: browser sign-in. Tokens are held under a pending key until a folder is chosen. */
 export async function connect(opts: { catalog?: boolean; reconnectId?: number } = {}): Promise<PendingConnection> {
@@ -382,7 +400,7 @@ export async function updateConnection(id: number, patch: { catalogEnabled?: boo
   if (patch.catalogEnabled !== undefined) {
     if (patch.catalogEnabled) {
       const scopes = (await tokenStore().load(id))?.scope ?? ''
-      if (!scopes.includes(SCOPE_FILE)) {
+      if (!scopes.includes(SCOPE_FILE) && !scopes.includes(SCOPE_FULL)) {
         patchConnection(id, { catalog_enabled: 1 })
         await connect({ catalog: true, reconnectId: id })
       }

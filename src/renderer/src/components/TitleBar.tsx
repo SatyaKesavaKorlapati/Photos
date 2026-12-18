@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Search, X, Minus, Plus, Heart, Info, RotateCcw, Share, SlidersHorizontal, Download, FolderInput, ImagePlus, Maximize2, FileDown } from 'lucide-react'
+import { Search, X, Minus, Plus, Heart, Info, RotateCcw, Share, SlidersHorizontal, Download, FolderInput, ImagePlus, Maximize2, FileDown, RefreshCw, Check } from 'lucide-react'
 import { api, isMac } from '../api'
-import { exportAssets, rotate, toggleFavorite } from '../actions'
+import { exportAssets, fixThumbs, rotate, toggleFavorite } from '../actions'
 import { openShare } from './Share'
-import { applyFilter, getState, navigate, setState, updateSettings, useStore } from '../store'
+import { applyFilter, getState, navigate, setState, updateSettings, useStore, type PhotoSort } from '../store'
 import { cloudSnapshot, useCloud } from '../cloud/client'
 import type { ShowFilter, Suggestion } from '../types'
 import { countLabel, rangeLabel } from '../util'
@@ -200,6 +200,129 @@ function SearchBox() {
 
 const FILTER_LABEL: Record<ShowFilter, string> = { all: 'All Items', favorites: 'Favourites', edited: 'Edited', photos: 'Photos', videos: 'Videos' }
 
+function libraryName(path: string, email: string): string {
+  return path.split('/').filter(Boolean).pop() || email
+}
+
+function FilterButton({
+  assets, drives, filter, where, square, badges, placeTags
+}: {
+  assets: { video: boolean; fav: boolean; edited: boolean; cs: string; libs?: string }[]
+  drives: { id: number; rootFolderPath: string; accountEmail: string }[]
+  filter: ShowFilter
+  where: string
+  square: boolean
+  badges: boolean
+  placeTags: boolean
+}) {
+  const sort = useStore((s) => s.sort)
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    const onDown = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false) }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('mousedown', onDown)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('mousedown', onDown)
+    }
+  }, [open])
+
+  const hasPhotos = assets.some((a) => !a.video)
+  const hasVideos = assets.some((a) => a.video)
+  const kinds: { id: ShowFilter; label: string }[] = [
+    { id: 'all', label: 'All' },
+    ...(hasPhotos && hasVideos ? [{ id: 'photos' as const, label: 'Photos' }, { id: 'videos' as const, label: 'Videos' }] : []),
+    ...(assets.some((a) => a.fav) ? [{ id: 'favorites' as const, label: 'Favourites' }] : []),
+    ...(assets.some((a) => a.edited) ? [{ id: 'edited' as const, label: 'Edited' }] : [])
+  ]
+  const onDisk = assets.some((a) => a.cs !== 'cloud' && a.cs !== 'missing')
+  const inCloud = assets.some((a) => a.cs === 'cloud' || a.cs === 'synced' || a.cs === 'pinned' || a.cs === 'conflict')
+  const libs = drives.filter((c) => assets.some((a) => (a.libs || '').split(',').includes(String(c.id))))
+  const places = [
+    ...(onDisk && (inCloud || libs.length > 0) ? [{ id: 'local', label: 'This computer' }] : []),
+    ...libs.map((c) => ({ id: `lib:${c.id}`, label: libraryName(c.rootFolderPath, c.accountEmail) }))
+  ]
+  const place = places.find((p) => p.id === where)
+  const caption = [filter !== 'all' ? FILTER_LABEL[filter] : '', place?.label ?? ''].filter(Boolean).join(' · ')
+
+  const SORTS: { id: PhotoSort; label: string }[] = [
+    { id: 'oldest', label: 'Oldest First' },
+    { id: 'newest', label: 'Newest First' },
+    { id: 'name', label: 'Name' }
+  ]
+  const active = filter !== 'all' || !!place || sort !== 'oldest'
+  const check = (on: boolean) => <span className="chk">{on ? <Check size={13} strokeWidth={2.6} /> : null}</span>
+
+  return (
+    <div className="filter-anchor" ref={ref}>
+      <button className={`tb-btn${active ? ' on' : ''}`} title={caption || 'Sort & Filter'} onClick={() => setOpen((v) => !v)}>
+        <SlidersHorizontal size={15} />
+      </button>
+      {open && (
+        <div className="menu" onMouseDown={(e) => e.stopPropagation()}>
+          <div className="mh">Sort</div>
+          {SORTS.map((s) => (
+            <button key={s.id} className="mi" onClick={() => setState({ sort: s.id })}>
+              {check(sort === s.id)}
+              <span className="ml">{s.label}</span>
+            </button>
+          ))}
+          {kinds.length > 1 && (
+            <>
+              <div className="sep" />
+              <div className="mh">Show</div>
+              {kinds.map((k) => (
+                <button key={k.id} className="mi" onClick={() => setState({ filter: filter === k.id && k.id !== 'all' ? 'all' : k.id })}>
+                  {check(filter === k.id)}
+                  <span className="ml">{k.label}</span>
+                </button>
+              ))}
+            </>
+          )}
+          {places.length > 1 && (
+            <>
+              <div className="sep" />
+              <div className="mh">Saved in</div>
+              <button className="mi" onClick={() => setState({ where: 'all' })}>
+                {check(where === 'all' || !place)}
+                <span className="ml">Everywhere</span>
+              </button>
+              {places.map((p) => (
+                <button key={p.id} className="mi" onClick={() => setState({ where: where === p.id ? 'all' : p.id })}>
+                  {check(where === p.id)}
+                  <span className="ml">{p.label}</span>
+                </button>
+              ))}
+            </>
+          )}
+          <div className="sep" />
+          <div className="mh">View</div>
+          <button className="mi" onClick={() => updateSettings({ squareThumbs: true })}>
+            {check(square)}
+            <span className="ml">Square Thumbnails</span>
+          </button>
+          <button className="mi" onClick={() => updateSettings({ squareThumbs: false })}>
+            {check(!square)}
+            <span className="ml">Aspect Ratio Thumbnails</span>
+          </button>
+          <div className="sep" />
+          <button className="mi" onClick={() => updateSettings({ showLiveBadges: !badges })}>
+            {check(badges)}
+            <span className="ml">Show Live Photo & Video Badges</span>
+          </button>
+          <button className="mi" onClick={() => updateSettings({ showPlaceTags: !placeTags })}>
+            {check(placeTags)}
+            <span className="ml">Show Place Tags</span>
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function Toolbar({ visibleRange }: { visibleRange: [number, number] | null }) {
   const source = useStore((s) => s.source)
   const assets = useStore((s) => s.assets)
@@ -255,43 +378,22 @@ export function Toolbar({ visibleRange }: { visibleRange: [number, number] | nul
       )}
 
       {isGrid && (
+        <button className="tb-btn glass no-drag" title="Fix thumbnails" onClick={() => fixThumbs()}>
+          <RefreshCw size={15} />
+        </button>
+      )}
+
+      {isGrid && (
         <div className="tb-group glass">
-          <button
-            className={`tb-btn${filter !== 'all' || where !== 'all' ? ' on' : ''}`}
-            title="Filter"
-            onClick={(e) =>
-              openMenu(e.currentTarget.getBoundingClientRect(), [
-                { header: true, label: 'Showing' },
-                ...(['all', 'favorites', 'edited', 'photos', 'videos'] as ShowFilter[]).map((f) => ({
-                  label: FILTER_LABEL[f],
-                  checked: filter === f,
-                  onClick: () => setState({ filter: f })
-                })),
-                { separator: true },
-                { header: true, label: 'Where' },
-                { label: 'Everywhere', checked: where === 'all', onClick: () => setState({ where: 'all' }) },
-                { label: 'On this computer', checked: where === 'local', onClick: () => setState({ where: 'local' }) },
-                { label: 'Only on this computer', checked: where === 'device', onClick: () => setState({ where: 'device' }) },
-                { label: 'In Google Drive', checked: where === 'cloud', onClick: () => setState({ where: 'cloud' }) },
-                { label: 'Only in Google Drive', checked: where === 'cloudonly', onClick: () => setState({ where: 'cloudonly' }) },
-                ...drives.map((c) => ({
-                  label: c.rootFolderPath.split('/').filter(Boolean).pop() || c.accountEmail,
-                  checked: where === `acct:${c.accountEmail}`,
-                  onClick: () => setState({ where: `acct:${c.accountEmail}` })
-                })),
-                { separator: true },
-                { header: true, label: 'View' },
-                { label: 'Square Thumbnails', checked: !!settings?.squareThumbs, onClick: () => updateSettings({ squareThumbs: true }) },
-                { label: 'Aspect Ratio Thumbnails', checked: !settings?.squareThumbs, onClick: () => updateSettings({ squareThumbs: false }) },
-                { separator: true },
-                { label: 'Show Live Photo & Video Badges', checked: !!settings?.showLiveBadges, onClick: () => updateSettings({ showLiveBadges: !settings?.showLiveBadges }) },
-                { label: 'Show On this Computer & Drive Tags', checked: showPlaceTags, onClick: () => updateSettings({ showPlaceTags: !showPlaceTags }) }
-              ])
-            }
-          >
-            <SlidersHorizontal size={15} />
-            {filter !== 'all' && <span>{FILTER_LABEL[filter]}</span>}
-          </button>
+          <FilterButton
+            assets={assets}
+            drives={drives}
+            filter={filter}
+            where={where}
+            square={!!settings?.squareThumbs}
+            badges={!!settings?.showLiveBadges}
+            placeTags={showPlaceTags}
+          />
           <button className={`tb-btn${allFav ? ' fav-on' : ''}`} title="Favourite" disabled={!ids.length} onClick={() => toggleFavorite(ids)}>
             <Heart size={15} fill={allFav ? 'currentColor' : 'none'} />
           </button>

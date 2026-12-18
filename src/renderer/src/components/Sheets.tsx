@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { FolderInput, ImagePlus, CheckCircle2, AlertTriangle, Trash2, ChevronDown, ChevronLeft, Search, X, Sun, Images, Play, Share2, Cloud, HardDrive } from 'lucide-react'
 import { api, mod } from '../api'
+import { fixThumbs } from '../actions'
 import { clearSettingsMemory, navigate, refreshAll, rememberSettings, setState, settingsMemory, toast, updateSettings, useStore, type SettingsPage, type Sheet } from '../store'
 import { openMenu } from './Menu'
 import type { ExportOptions, ExportProgress, ImportProgress, PhotoFormat, VideoFormat } from '../types'
@@ -286,6 +287,16 @@ function SettingsSheet() {
           </div>
           <Row label="Lock Hidden Album" sub={`Requires ${api.platform === 'darwin' ? 'Touch ID' : 'Windows Hello'} to view hidden items. Locks again when you leave.`} k="hiddenLocked" />
           <Row label="Confirm Before Deleting" sub="Asks before moving items to Recently Deleted." k="confirmDelete" />
+          <Row label="Cleaning Mode" sub="H hides and D deletes with no prompt. Ctrl+Z brings the last one back." k="cleaningMode" />
+          <div className="row">
+            <div className="rl">Empty Recently Deleted<small>Hidden and deleted photos are moved into their folders here and in Drive. Items in Recently Deleted are removed after this long.</small></div>
+            <Segmented
+              small
+              value={String(s.deletedDays ?? 30)}
+              onChange={(v) => updateSettings({ deletedDays: Number(v) })}
+              options={[{ value: '30', label: '30 Days' }, { value: '60', label: '60 Days' }, { value: '90', label: '90 Days' }, { value: '0', label: 'Never' }]}
+            />
+          </div>
         </div>
         <div className="group-title">Importing</div>
         <div className="group-box">
@@ -354,6 +365,7 @@ function SettingsSheet() {
           <div className="row">
             <div className="rl">Cache<small>{cache === null ? 'Measuring…' : `${formatBytes(cache)} of thumbnails, previews and converted video. Originals are never touched.`}</small></div>
             <button className="btn" disabled={busy} onClick={() => clear('previews')}>Clear Previews</button>
+            <button className="btn" onClick={() => fixThumbs()}>Fix missing</button>
             <button className="btn" disabled={busy} onClick={() => clear('all')}>Rebuild All</button>
           </div>
           <div className="row">
@@ -638,7 +650,7 @@ const SHORTCUTS: [string, [string, string][]][] = [
   ]],
   ['Photo', [
     ['← →', 'Previous · next'], ['.', 'Favourite'], [`${mod}E · Enter`, 'Edit'], [`${mod}I`, 'Info'], [`${mod}R`, 'Rotate'], [`${mod}L`, 'Hide'],
-    ['Del', 'Delete'], ['M (hold)', 'Show original'], ['H · click', 'Hide controls'], ['F', 'Full screen'], ['Esc', 'Back']
+    ['H', 'Hide this photo'], ['D', 'Delete this photo'], [`${mod}Z`, 'Undo hide or delete'], ['Del', 'Delete'], ['M (hold)', 'Show original'], ['Click', 'Hide controls'], ['F', 'Full screen'], ['Esc', 'Back']
   ]],
   ['Video', [
     ['Space · K', 'Play / pause'], ['Space (hold) · press and hold', 'Fast-forward while held'], ['J · L', 'Back / forward (skip interval)'],

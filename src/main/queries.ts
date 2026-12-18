@@ -23,6 +23,8 @@ export interface GridAsset {
   cs: CloudBadge
   /** Account emails that hold this item, when it is in Drive. */
   drive: string
+  /** Connected library ids that hold a copy, comma-separated. */
+  libs: string
 }
 
 const SUBTYPE_SOURCES = new Set([
@@ -33,10 +35,14 @@ const SUBTYPE_SOURCES = new Set([
 const COLS = `id, taken_at AS t, COALESCE(width,0) AS w, COALESCE(height,0) AS h, kind, COALESCE(duration,0) AS dur, favorite,
   subtypes AS sub, rotation AS rot, live_style, edited_path, aae_path, hidden, name, user_edit_at, user_render, user_edits,
   local_present, keep_offline, cloud_state,
+  CASE WHEN COALESCE(user_render, edited_path, original_path) LIKE 'cloud://%' THEN COALESCE(user_render, edited_path, original_path) ELSE '' END AS tk,
   (SELECT group_concat(email, ' · ') FROM (
     SELECT DISTINCT c.account_email AS email FROM cloud_asset_sources s
     JOIN cloud_connections c ON c.id = s.cloud_connection_id
-    WHERE s.asset_id = assets.id AND s.role = 'primary')) AS drive`
+    WHERE s.asset_id = assets.id AND s.role = 'primary')) AS drive,
+  (SELECT group_concat(cid, ',') FROM (
+    SELECT DISTINCT s.cloud_connection_id AS cid FROM cloud_asset_sources s
+    WHERE s.asset_id = assets.id AND s.role = 'primary')) AS libs`
 
 export type CloudBadge = '' | 'synced' | 'cloud' | 'pinned' | 'missing' | 'conflict'
 
@@ -64,7 +70,7 @@ const toGrid = (r: any): GridAsset => {
     id: r.id, t: r.t, w: d?.w ?? r.w, h: d?.h ?? r.h, video: r.kind === 'video', dur: r.dur, fav: !!r.favorite, sub: r.sub ?? '',
     rot: r.rot ?? 0, live: (r.sub ?? '').includes('live') ? r.live_style ?? 'live' : null,
     edited: (r.sub ?? '').includes('edited') || !!r.user_render, hidden: !!r.hidden, name: r.name, ev: r.user_render ? r.user_edit_at ?? 0 : 0,
-    cs: cloudBadge(r), drive: r.drive ?? ''
+    cs: cloudBadge(r), drive: r.drive ?? '', libs: r.libs ?? '', tk: r.tk ?? ''
   }
 }
 

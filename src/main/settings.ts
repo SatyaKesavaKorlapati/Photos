@@ -22,6 +22,10 @@ export interface Settings {
   libraryView: 'years' | 'months' | 'days' | 'all'
   hiddenLocked: boolean
   confirmDelete: boolean
+  /** H hides and D deletes with no prompt. Ctrl+Z puts the last one back. */
+  cleaningMode: boolean
+  /** Days before Recently Deleted is emptied. 0 keeps items until you remove them. */
+  deletedDays: number
   // Sharing
   shareFormat: 'compatible' | 'original'
   shareMaxSize: 'full' | 'large'
@@ -78,6 +82,8 @@ export const DEFAULTS: Settings = {
   libraryView: 'all',
   hiddenLocked: true,
   confirmDelete: true,
+  cleaningMode: true,
+  deletedDays: 30,
   shareFormat: 'compatible',
   shareMaxSize: 'full',
   shareVideoQuality: '1080',

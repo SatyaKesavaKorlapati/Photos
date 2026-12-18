@@ -6,7 +6,7 @@ import {
 import {
   api, bounceUrl, compatUrl, fullUrl, liveUrl, longExposureUrl, previewUrl, stripUrl, thumbUrl, videoUrl
 } from '../api'
-import { assetMenu, exportAssets, hide, openEditor, purge, rotate, toggleFavorite, trash } from '../actions'
+import { assetMenu, exportAssets, hide, openEditor, purge, rotate, toggleFavorite, trash, undoLast } from '../actions'
 import { openShare } from './Share'
 import { getState, setState, toast, updateSettings, useStore } from '../store'
 import type { AssetDetail, GridAsset } from '../types'
@@ -493,7 +493,7 @@ function Stage({ a, d, showOriginal, liveStyle, chrome, fullscreen, intro, outro
       >
         {!a.video && (
           <>
-            <img className="layer" src={thumbUrl(a.id)} style={{ filter: loaded ? undefined : 'blur(6px)', opacity: loaded ? 0 : 1 }} draggable={false} />
+            <img className="layer" src={thumbUrl(a.id, a.tk)} style={{ filter: loaded ? undefined : 'blur(6px)', opacity: loaded ? 0 : 1 }} draggable={false} />
             {shown?.id === a.id && shown.src !== stillSrc && <img className="layer" src={shown.src} draggable={false} />}
             <img
               className="layer"
@@ -681,7 +681,9 @@ const step = (d: number) => stepImpl(d)
 
 const liveStyleOverrides = new Map<number, LiveStyle>()
 
-function Filmstrip({ ids, index, onPick, visible }: { ids: number[]; index: number; onPick: (i: number) => void; visible: boolean }) {
+function Filmstrip({ ids, index, token, onPick, visible }: { ids: number[]; index: number; token: (id: number) => string; onPick: (i: number) => void; visible: boolean }) {
+  const thumbFix = useStore((s) => s.thumbFix)
+  const revOf = useStore((s) => s.thumbRev)
   const span = 14
   const lo = Math.max(0, index - span)
   const hi = Math.min(ids.length - 1, index + span)
@@ -690,8 +692,8 @@ function Filmstrip({ ids, index, onPick, visible }: { ids: number[]; index: numb
   return (
     <div className={`filmstrip${visible ? '' : ' gone'}`} onMouseDown={(e) => e.stopPropagation()}>
       {list.map((i) => (
-        <button key={ids[i]} className={i === index ? 'cur' : ''} onClick={() => onPick(i)}>
-          <img src={thumbUrl(ids[i])} loading="lazy" draggable={false} />
+        <button key={i - index} className={i === index ? 'cur' : ''} onClick={() => onPick(i)}>
+          <img src={thumbUrl(ids[i], token(ids[i]), thumbFix + (revOf[ids[i]] ?? 0))} loading="lazy" draggable={false} />
         </button>
       ))}
     </div>
@@ -774,13 +776,21 @@ export function Viewer() {
 
   const remove = useCallback(async () => {
     const s = getState()
-    const ok = s.source === 'deleted' ? await purge([id]) : await trash([id])
-    if (!ok) return
-    const v = getState().viewer
-    if (!v) return
-    const next = v.ids.filter((x) => x !== id)
-    if (!next.length) return setState({ viewer: null })
-    setState({ viewer: { ...v, ids: next, index: Math.min(v.index, next.length - 1) } })
+    const at = s.viewer?.index
+    const stay = () => {
+      const v = getState().viewer
+      if (!v) return
+      const next = v.ids.filter((x) => x !== id)
+      if (!next.length) return setState({ viewer: null })
+      const index = Math.min(v.index, next.length - 1)
+      setState({ viewer: { ...v, ids: next, index }, selection: new Set([next[index]]), anchor: next[index] })
+    }
+    if (s.source === 'deleted') {
+      const ok = await purge([id])
+      if (ok) stay()
+      return
+    }
+    await trash([id], { at, onCommit: stay })
   }, [id])
 
   useEffect(() => {
@@ -799,13 +809,32 @@ export function Viewer() {
       if ((ctrl && k === 'e') || (e.key === 'Enter' && !a?.video)) { e.preventDefault(); return openEditor(id) }
       if (ctrl && k === 'i') { e.preventDefault(); return setState({ infoOpen: !getState().infoOpen }) }
       if (ctrl && k === 'r') { e.preventDefault(); return void rotate([id], e.altKey ? 90 : -90) }
-      if (ctrl && k === 'l') { e.preventDefault(); return void hide([id], getState().source !== 'hidden') }
+      if (ctrl && k === 'z' && !e.shiftKey) { e.preventDefault(); return void undoLast() }
+      if (ctrl && k === 'l') { e.preventDefault(); return void hide([id], getState().source !== 'hidden', { at: getState().viewer?.index }) }
+      // Cleaning Mode: H hides and D deletes with no prompt, then the next photo stays on screen.
+      const fast = !!getState().settings?.cleaningMode
+      if (k === 'h' && !ctrl && !e.altKey && !e.shiftKey && getState().source !== 'hidden') {
+        e.preventDefault()
+        const v = getState().viewer
+        if (!v) return
+        const at = v.index
+        const next = v.ids.filter((x) => x !== id)
+        if (next.length) {
+          const index = Math.min(v.index, next.length - 1)
+          setState({ viewer: { ...v, ids: next, index }, selection: new Set([next[index]]), anchor: next[index] })
+        } else setState({ viewer: null })
+        return void hide([id], true, { quiet: fast, at })
+      }
+      if (k === 'd' && !ctrl && !e.altKey && !e.shiftKey && getState().source !== 'deleted') {
+        e.preventDefault()
+        return void remove()
+      }
       if (e.key === 'Delete' || (ctrl && e.key === 'Backspace')) {
         e.preventDefault()
         return void remove()
       }
       if (k === 'f' && !ctrl) api.win.fullscreen()
-      if (k === 'h' && !ctrl) setChrome((c) => !c)
+      if (k === 'h' && !ctrl && getState().source === 'hidden') setChrome((c) => !c)
     }
     const onUp = (e: KeyboardEvent) => e.key.toLowerCase() === 'm' && setHoldOriginal(false)
     window.addEventListener('keydown', onKey)
@@ -897,7 +926,7 @@ export function Viewer() {
                         { separator: true }
                       ]
                     : []),
-                  { label: chrome ? 'Hide Controls' : 'Show Controls', shortcut: 'H', onClick: () => setChrome(!chrome) },
+                  { label: chrome ? 'Hide Controls' : 'Show Controls', onClick: () => setChrome(!chrome) },
                   { label: fullscreen ? 'Exit Full Screen' : 'Enter Full Screen', shortcut: 'F', onClick: () => api.win.fullscreen() },
                   { separator: true },
                   ...assetMenu([a.id], { viewer: true })
@@ -968,6 +997,7 @@ export function Viewer() {
         <Filmstrip
           ids={viewer.ids}
           index={viewer.index}
+          token={(id) => assets.find((x) => x.id === id)?.tk ?? ''}
           visible={chrome}
           onPick={(i) => setState({ viewer: { ...viewer, index: i }, selection: new Set([viewer.ids[i]]), anchor: viewer.ids[i] })}
         />

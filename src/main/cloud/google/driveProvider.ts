@@ -356,6 +356,18 @@ export class GoogleDriveProvider implements CloudProvider {
     })
   }
 
+  async moveFile(fileId: string, newParentId: string): Promise<void> {
+    const meta = await this.getMetadata(fileId)
+    const old = meta?.parentId
+    if (!old || old === newParentId) return
+    await this.send(`${API}/files/${encodeURIComponent(fileId)}`, {
+      method: 'PATCH',
+      query: { addParents: newParentId, removeParents: old, fields: 'id,parents', ...ALL_DRIVES },
+      headers: { 'content-type': 'application/json' },
+      body: '{}'
+    })
+  }
+
   /** Only used on files this app created inside `.photosapp/` (drive.file scope). */
   async deleteFile(fileId: string): Promise<void> {
     await this.send(`${API}/files/${encodeURIComponent(fileId)}`, { method: 'DELETE', query: ALL_DRIVES })

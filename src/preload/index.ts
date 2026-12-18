@@ -37,6 +37,7 @@ const api = {
   startDrag: (ids: number[]) => ipcRenderer.send('drag:start', ids),
   cacheSize: () => invoke('cache:size'),
   clearCache: (what: 'previews' | 'all') => invoke('cache:clear', what),
+  repairThumbs: () => invoke('thumbs:repair'),
   authAvailable: () => invoke('auth:available'),
   authVerify: (reason: string) => invoke('auth:verify', reason),
   albums: () => invoke('albums:list'),

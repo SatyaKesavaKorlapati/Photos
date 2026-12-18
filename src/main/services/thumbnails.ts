@@ -1,5 +1,5 @@
 import { createWriteStream, existsSync, rmSync, writeFileSync } from 'node:fs'
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Readable } from 'node:stream'
@@ -10,7 +10,8 @@ import { CloudError, toCloudError } from '../cloud/errors'
 import { parseCloudPath } from '../cloud/paths'
 import { sourcesFor, type SourceRow } from '../cloud/sources'
 import type { CloudProvider, RemoteFile } from '../cloud/provider'
-import { cachePath, getCacheRoot } from '../render'
+import { cachePath, ensureThumb, getCacheRoot } from '../render'
+import { cachedThumbIsCurrent, displayedSource, rememberThumbSource } from './thumbSource'
 import { ffmpeg } from '../tools'
 
 export interface ThumbDeps {
@@ -77,10 +78,21 @@ async function fetchFrom(src: SourceRow): Promise<Buffer> {
   }
 }
 
-/**
- * Drive's own thumbnail for a video is often a cover still from a different picture.
- * A poster has to be a frame of the file that actually plays.
- */
+/** One video at a time. Grabbing a frame downloads the file, so it must not block photo thumbnails. */
+let framing = 0
+const frameWait: (() => void)[] = []
+async function frameSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (framing >= 1) await new Promise<void>((r) => frameWait.push(r))
+  framing++
+  try {
+    return await fn()
+  } finally {
+    framing--
+    frameWait.shift()?.()
+  }
+}
+
+/** Last resort when Drive has no preview: a frame of the file that actually plays. */
 async function frameOf(src: SourceRow, assetId: number): Promise<Buffer> {
   const provider = deps!.provider(src.connectionId)
   const tmp = join(tmpdir(), `photos-poster-${assetId}-${Date.now()}.mp4`)
@@ -128,31 +140,42 @@ export function dropStaleVideoPosters(): void {
 }
 
 /** Writes the thumbnail of a cloud asset into the permanent cache. Videos use a real frame, not Drive's cover still. */
-export function hydrateThumb(assetId: number): Promise<string> {
+export function hydrateThumb(assetId: number, force = false): Promise<string> {
   if (!deps) return Promise.reject(new CloudError('E_UNKNOWN', 'cloud thumbnails not initialised'))
   const hit = inflight.get(assetId)
   if (hit) return hit
   const out = deps.thumbPath(assetId)
   const job = (async () => {
-    const s = await stat(out).catch(() => null)
-    if (s && s.size > 0) {
+    if (!force && await cachedThumbIsCurrent(assetId, out)) {
       getDb().prepare('UPDATE assets SET thumb_cached = 1, thumb_done = 1 WHERE id = ? AND (thumb_cached = 0 OR thumb_done = 0)').run(assetId)
       return out
     }
     const all = sourcesFor(assetId)
-    const ordered = [...all.filter((x) => x.role === 'edited'), ...all.filter((x) => x.role === 'primary')].filter((x) => THUMB_ROLES.includes(x.role))
+    const want = parseCloudPath(displayedSource(assetId) ?? '')
+    const ranked = [...all.filter((x) => x.role === 'edited'), ...all.filter((x) => x.role === 'primary')].filter((x) => THUMB_ROLES.includes(x.role))
+    const match = want ? ranked.find((s) => s.connectionId === want.connectionId && s.fileId === want.fileId) : undefined
+    const ordered = match ? [match, ...ranked.filter((s) => s !== match)] : ranked
     if (!ordered.length) throw new CloudError('E_NOT_FOUND', 'No cloud source for this item')
     const kind = (getDb().prepare('SELECT kind, original_path FROM assets WHERE id = ?').get(assetId) as { kind: string; original_path: string } | undefined)
     if (kind?.kind === 'video') {
       const ref = parseCloudPath(kind.original_path)
       const src = ordered.find((s) => s.fileId === ref?.fileId) ?? ordered.find((s) => s.role === 'primary') ?? ordered[0]
-      const raw = await slot(() => frameOf(src, assetId))
+      // Drive's preview shows up immediately. Downloading the video for a frame is only the fallback.
+      let raw: Buffer
+      try {
+        raw = await slot(() => fetchFrom(src))
+      } catch (e) {
+        const ce = toCloudError(e)
+        if (ce.code === 'E_OFFLINE' || ce.code === 'E_REAUTH_REQUIRED') throw ce
+        raw = await frameSlot(() => frameOf(src, assetId))
+      }
       const jpeg = await sharp(raw, { failOn: 'none' }).rotate().resize(512, 512, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer()
       await mkdir(dirname(out), { recursive: true })
       const tmp = `${out}.part`
       await writeFile(tmp, jpeg)
       await rename(tmp, out)
       getDb().prepare('UPDATE assets SET thumb_cached = 1, thumb_done = 1 WHERE id = ?').run(assetId)
+      rememberThumbSource(assetId)
       return out
     }
     let last: CloudError | null = null
@@ -165,6 +188,7 @@ export function hydrateThumb(assetId: number): Promise<string> {
         await writeFile(tmp, jpeg.data)
         await rename(tmp, out)
         getDb().prepare('UPDATE assets SET thumb_cached = 1, thumb_done = 1 WHERE id = ?').run(assetId)
+        rememberThumbSource(assetId)
         return out
       } catch (e) {
         last = toCloudError(e)
@@ -202,6 +226,51 @@ export async function warmThumbs(onProgress?: (done: number) => void): Promise<n
     warming = false
   }
   return done
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+let refreshing = false
+
+/**
+ * Replaces thumbnails that were saved before we recorded which file they came from.
+ * The old picture stays on screen until the new one is written, then `onReady` lets the grid swap it.
+ */
+export function refreshStaleThumbs(onReady?: (id: number) => void): void {
+  if (!deps || refreshing) return
+  refreshing = true
+  void (async () => {
+    try {
+      const ids = (getDb().prepare(`SELECT id FROM assets
+        WHERE COALESCE(thumb_gen, 0) = 0
+          AND (original_path LIKE 'cloud://%' OR IFNULL(edited_path, '') LIKE 'cloud://%' OR IFNULL(user_render, '') LIKE 'cloud://%')
+        ORDER BY dir, taken_at DESC`).all() as { id: number }[]).map((r) => r.id)
+      for (const id of ids) {
+        while (active >= MAX_INFLIGHT - 2) await sleep(150)
+        const gen = getDb().prepare('SELECT COALESCE(thumb_gen, 0) g FROM assets WHERE id = ?').get(id) as { g: number } | undefined
+        if (gen && gen.g > 0) continue
+        try {
+          const want = displayedSource(id)
+          if (want && !want.startsWith('cloud://')) await ensureThumb(id, 'low', true)
+          else await hydrateThumb(id, true)
+          onReady?.(id)
+        } catch { /* the old thumbnail stays; the next pass tries again */ }
+      }
+    } finally {
+      refreshing = false
+    }
+  })()
+}
+
+/** Regenerates thumbnails that never saved. Videos are first, and each click only queues a batch. */
+export function repairThumbs(): number {
+  if (!deps) return 0
+  const rows = getDb().prepare(`SELECT id, local_present FROM assets
+    WHERE deleted_at IS NULL AND (thumb_cached = 0 OR thumb_done <> 1)
+    ORDER BY CASE kind WHEN 'video' THEN 0 ELSE 1 END, taken_at DESC LIMIT 400`).all() as { id: number; local_present: number }[]
+  for (const r of rows) {
+    void (r.local_present ? ensureThumb(r.id, 'low') : hydrateThumb(r.id)).catch(() => undefined)
+  }
+  return rows.length
 }
 
 /** Warms thumbnails just ahead of the viewport. Skipped in conserve mode. */

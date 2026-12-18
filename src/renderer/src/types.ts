@@ -16,6 +16,10 @@ export interface GridAsset {
   cs: '' | 'synced' | 'cloud' | 'pinned' | 'missing' | 'conflict'
   /** Account emails that hold this item, when it is in Drive. */
   drive: string
+  /** Connected library ids that hold a copy, comma-separated. */
+  libs: string
+  /** Cloud file this thumbnail must show. Empty for a file that already lives on this computer. */
+  tk: string
 }
 
 export type PhotoFormat = 'jpeg' | 'png' | 'tiff' | 'heic' | 'avif' | 'webp'
@@ -113,6 +117,8 @@ export interface Settings {
   libraryView: LibraryView
   hiddenLocked: boolean
   confirmDelete: boolean
+  cleaningMode: boolean
+  deletedDays: number
   shareFormat: 'compatible' | 'original'
   shareMaxSize: 'full' | 'large'
   shareVideoQuality: 'original' | '1080' | '720'

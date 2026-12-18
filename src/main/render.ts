@@ -9,6 +9,7 @@ import { getDb } from './db'
 import { FFMPEG, FFMPEG_HEIC, ffmpeg, ffprobe } from './tools'
 import { getSettings } from './settings'
 import { isCloudPath } from './cloud/paths'
+import { cachedThumbIsCurrent, rememberThumbSource } from './services/thumbSource'
 
 export const THUMB_SIZE = 512
 export const PREVIEW_SIZE = 1600
@@ -237,10 +238,10 @@ async function videoFrame(src: string, out: string, size: number, at = 0.4): Pro
   if (!existsSync(out)) await ffmpeg(['-i', src, '-frames:v', '1', '-vf', vf, '-q:v', '3', out])
 }
 
-export function ensureThumb(id: number, priority: 'high' | 'low' = 'high'): Promise<string> {
+export function ensureThumb(id: number, priority: 'high' | 'low' = 'high', force = false): Promise<string> {
   const out = cachePath('thumbs', id)
-  return once(`thumb:${id}`, async () => {
-    if (await exists(out)) {
+  return once(force ? `thumb-force:${id}` : `thumb:${id}`, async () => {
+    if (!force && await cachedThumbIsCurrent(id, out)) {
       getDb().prepare('UPDATE assets SET thumb_done = 1 WHERE id = ? AND thumb_done = 0').run(id)
       return out
     }
@@ -258,6 +259,7 @@ export function ensureThumb(id: number, priority: 'high' | 'low' = 'high'): Prom
         await ffLimit.run(() => videoFrame(displayPath(r), preview, PREVIEW_SIZE), priority === 'high')
         await sharp(preview).resize(THUMB_SIZE, THUMB_SIZE, { fit: 'inside' }).jpeg({ quality: 82 }).toFile(out)
         markThumb(id)
+        rememberThumbSource(id)
       } else {
         const src = displayPath(r)
         const ext = extname(src).toLowerCase()
@@ -267,6 +269,7 @@ export function ensureThumb(id: number, priority: 'high' | 'low' = 'high'): Prom
           priority
         )
         markThumb(id, dims)
+        rememberThumbSource(id)
       }
     } catch (e) {
       markThumb(id, undefined, true)

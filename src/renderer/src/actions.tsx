@@ -18,6 +18,12 @@ const word = (ids: number[]): string => {
 }
 
 let dragging: number[] | null = null
+
+/** Downloads a Drive-only photo if needed, then puts the picture on the clipboard. */
+export function copyPhoto(id: number): void {
+  toast('Copying…')
+  api.copyImage(id).then(() => toast('Copied')).catch(() => toast('Couldn’t copy'))
+}
 /** Items currently being dragged from the grid (the drag itself carries only file paths). */
 export const draggedIds = (): number[] | null => dragging
 export function beginDrag(ids: number[]): void {
@@ -33,6 +39,13 @@ export function beginDrag(ids: number[]): void {
   api.startDrag(ids)
 }
 
+/** Asks again for thumbnails that never appeared, without clearing the ones that did. */
+export function fixThumbs(): void {
+  setState((s) => ({ thumbFix: s.thumbFix + 1 }))
+  toast('Fixing thumbnails')
+  void api.repairThumbs()
+}
+
 export async function toggleFavorite(ids: number[]): Promise<void> {
   const list = getState().assets.filter((a) => ids.includes(a.id))
   const make = !list.every((a) => a.fav)
@@ -41,24 +54,57 @@ export async function toggleFavorite(ids: number[]): Promise<void> {
 
 export const rotate = (ids: number[], deg = -90): Promise<void> => patchAssets(ids, { rotate: deg })
 
-export async function hide(ids: number[], v = true): Promise<void> {
-  if (!ids.length) return
-  const label = word(ids)
-  await patchAssets(ids, { hidden: v })
-  toast(v ? `${label} hidden` : `${label} unhidden`, {
-    label: 'Undo',
-    run: async () => {
-      await api.update(ids, { hidden: !v })
-      refreshAll()
-    }
-  })
+type UndoEntry = { ids: number[]; kind: 'hidden' | 'deleted'; value: boolean; at?: number }
+const undos: UndoEntry[] = []
+
+const cleaning = (): boolean => !!getState().settings?.cleaningMode
+
+function rememberUndo(entry: UndoEntry): UndoEntry {
+  undos.push(entry)
+  if (undos.length > 40) undos.shift()
+  return entry
 }
 
-/** Moves to Recently Deleted after an Apple-style confirmation. Resolves false when cancelled. */
-export async function trash(ids: number[]): Promise<boolean> {
+async function revert(entry: UndoEntry): Promise<void> {
+  const i = undos.indexOf(entry)
+  if (i >= 0) undos.splice(i, 1)
+  await api.update(entry.ids, entry.kind === 'hidden' ? { hidden: entry.value } : { deleted: entry.value })
+  await refreshAll()
+  const id = entry.ids[0]
+  const s = getState()
+  if (s.viewer && entry.at !== undefined && id !== undefined) {
+    const ids = [...s.viewer.ids]
+    if (!ids.includes(id)) ids.splice(Math.min(entry.at, ids.length), 0, id)
+    const index = ids.indexOf(id)
+    setState({ viewer: { ...s.viewer, ids, index }, selection: new Set([id]), anchor: id })
+  } else if (id !== undefined) {
+    setState({ selection: new Set(entry.ids), anchor: id })
+  }
+}
+
+/** Puts back the last hide or delete. */
+export async function undoLast(): Promise<void> {
+  const entry = undos[undos.length - 1]
+  if (!entry) return
+  await revert(entry)
+}
+
+export async function hide(ids: number[], v = true, opts?: { quiet?: boolean; at?: number }): Promise<void> {
+  if (!ids.length) return
+  const label = word(ids)
+  const quiet = opts?.quiet ?? cleaning()
+  const entry = rememberUndo({ ids: [...ids], kind: 'hidden', value: !v, at: opts?.at })
+  await patchAssets(ids, { hidden: v })
+  if (quiet) return
+  toast(v ? `${label} hidden` : `${label} unhidden`, { label: 'Undo', run: () => revert(entry) })
+}
+
+/** Moves to Recently Deleted. Cleaning Mode skips the prompt. Resolves false when cancelled. */
+export async function trash(ids: number[], opts?: { quiet?: boolean; at?: number; onCommit?: () => void }): Promise<boolean> {
   if (!ids.length) return false
   const label = word(ids)
-  if (getState().settings?.confirmDelete !== false) {
+  const quiet = opts?.quiet ?? cleaning()
+  if (!quiet && getState().settings?.confirmDelete !== false) {
     const ok = await confirmSheet({
       title: `Delete ${label}?`,
       message: `${ids.length === 1 ? 'This item' : 'These items'} will be moved to Recently Deleted. Files on disk are never touched, and you can recover ${ids.length === 1 ? 'it' : 'them'} at any time.`,
@@ -67,14 +113,11 @@ export async function trash(ids: number[]): Promise<boolean> {
     })
     if (!ok) return false
   }
+  // Advance the viewer before the photo leaves the list, so full screen stays on the next one.
+  opts?.onCommit?.()
+  const entry = rememberUndo({ ids: [...ids], kind: 'deleted', value: false, at: opts?.at })
   await patchAssets(ids, { deleted: true })
-  toast(`${label} moved to Recently Deleted`, {
-    label: 'Undo',
-    run: async () => {
-      await api.update(ids, { deleted: false })
-      refreshAll()
-    }
-  })
+  if (!quiet) toast(`${label} moved to Recently Deleted`, { label: 'Undo', run: () => revert(entry) })
   return true
 }
 
@@ -206,7 +249,7 @@ export function assetMenu(ids: number[], opts: { onInfo?: () => void; viewer?: b
           { label: 'Rotate Anticlockwise', icon: <RotateCcw size={14} />, shortcut: `${mod}R`, onClick: () => rotate(ids) },
           { separator: true } as MenuItem
         ]),
-    { label: 'Copy', icon: <Copy size={14} />, shortcut: `${mod}C`, onClick: () => api.copyImage(ids[0]).then(() => toast('Copied')), disabled: !one },
+    { label: 'Copy', icon: <Copy size={14} />, shortcut: `${mod}C`, onClick: () => copyPhoto(ids[0]), disabled: !one },
     { label: 'Add to', icon: <Plus size={14} />, submenu: albumSubmenu(ids) },
     ...(albumId ? [{ label: 'Remove from Album', icon: <MinusCircle size={14} />, onClick: () => removeFromAlbum(albumId, ids) } as MenuItem] : []),
     { separator: true },

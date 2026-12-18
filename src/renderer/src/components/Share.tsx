@@ -3,7 +3,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Download, Fold
 import blipIcon from '../assets/blip.png'
 import whatsappIcon from '../assets/whatsapp.png'
 import { api, thumbUrl } from '../api'
-import { albumSubmenu, exportAssets, slideshow } from '../actions'
+import { albumSubmenu, copyPhoto, exportAssets, slideshow } from '../actions'
 import { clearSettingsMemory, getState, setState, settingsMemory, toast, updateSettings, useStore } from '../store'
 import type { ShareDestination } from '../types'
 import { plural } from '../util'
@@ -184,7 +184,7 @@ export function ShareLayer() {
             </div>
             <div className="sh-actions">
               {ids.length === 1 && !videos && (
-                <button onClick={() => { close(); api.copyImage(ids[0]).then(() => toast('Photo copied')) }}>
+                <button onClick={() => { close(); copyPhoto(ids[0]) }}>
                   <span>Copy Photo</span><Copy size={16} />
                 </button>
               )}

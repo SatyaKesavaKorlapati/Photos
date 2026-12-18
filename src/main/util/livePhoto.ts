@@ -27,6 +27,15 @@ export const relDirOf = (relativePath: string): string => {
   return i < 0 ? '' : relativePath.slice(0, i)
 }
 
+/** Catalog data and photos parked by Hide. Neither is a normal library import. */
+export const isPrivateLibrarySegment = (segment: string): boolean => {
+  const name = segment.toLowerCase()
+  return name === '.photos-hidden' || name === '.photos-deleted' || name.startsWith('.photosapp')
+}
+
+export const isPrivateLibraryPath = (relativePath: string): boolean =>
+  relativePath.split(/[\\/]/).some(isPrivateLibrarySegment)
+
 export const groupKey = (relDir: string, name: string): string => `${relDir.toLowerCase()}|${stemKey(name).key}`
 
 /** Pairs Drive files with the same rules as a local import: Live Photo movies, IMG_E edits and AAE sidecars join their still. */
@@ -34,7 +43,7 @@ export function pairRemote(files: RemoteFile[]): RemoteGroup[] {
   const byPath = new Map<string, RemoteFile>()
   const scanned: ScannedFile[] = []
   for (const f of files) {
-    if (!classify(f.name) || f.relativePath.split('/').some((s) => s.startsWith('.photosapp'))) continue
+    if (!classify(f.name) || isPrivateLibraryPath(f.relativePath)) continue
     const path = `/${f.relativePath}`
     byPath.set(path, f)
     scanned.push({ path, size: f.size, mtime: f.modifiedTime })

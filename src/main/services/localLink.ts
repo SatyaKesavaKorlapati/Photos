@@ -39,7 +39,7 @@ export function libraryRoots(): string[] {
   // A single imported file must not pull in its parent — that walks the whole user profile, cache included.
   const parents = new Map<string, number>()
   for (const r of d.prepare("SELECT DISTINCT dir FROM assets WHERE local_present = 1 AND dir NOT LIKE 'Google Drive%'").all() as { dir: string }[]) {
-    if (isCacheCopy(r.dir)) continue
+    if (isCacheCopy(r.dir) || r.dir.split(/[\\/]/).some((s) => { const n = s.toLowerCase(); return n === '.photos-hidden' || n === '.photos-deleted' })) continue
     const parent = dirname(r.dir)
     parents.set(parent, (parents.get(parent) ?? 0) + 1)
   }

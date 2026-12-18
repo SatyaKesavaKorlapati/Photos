@@ -15,7 +15,7 @@ describe('pairRemote', () => {
       f('2024/IMG_5678.HEIC'), f('2024/IMG_E5678.HEIC'),
       f('2024/IMG_9000.MOV'),
       f('2023/IMG_1234.HEIC'),
-      f('2024/notes.txt'), f('.photosapp/thumbs/ab.jpg')
+      f('2024/notes.txt'), f('.photosapp/thumbs/ab.jpg'), f('.photos-hidden/2024/IMG_1111.HEIC')
     ])
     const byName = Object.fromEntries(groups.map((g) => [g.primary.relativePath, g]))
     expect(Object.keys(byName).sort()).toEqual(['2023/IMG_1234.HEIC', '2024/IMG_1234.HEIC', '2024/IMG_5678.HEIC', '2024/IMG_9000.MOV'])
